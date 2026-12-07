@@ -199,4 +199,37 @@ def seen(db: Session, relay: Relay, body: dict, remote: str) -> None:
     relay.remote_addr = remote[:80]
     if "networks" in body:
         relay.networks_json = json.dumps(clean_networks(body.get("networks")))
+    if isinstance(body.get("install"), dict):
+        relay.install_json = json.dumps(clean_install(body["install"]))
     db.commit()
+
+
+METHODS = {"linux": "Linux / Raspberry Pi", "proxmox-lxc": "Proxmox-Container", "docker": "Docker"}
+
+
+def clean_install(info: dict) -> dict:
+    import re
+
+    out = {"method": info.get("method") if info.get("method") in METHODS else "unbekannt"}
+    try:
+        if info.get("ctid") is not None:
+            out["ctid"] = int(info["ctid"])
+    except (TypeError, ValueError):
+        pass
+    host = str(info.get("pve_host", ""))
+    if re.fullmatch(r"[A-Za-z0-9.-]{1,63}", host):
+        out["pve_host"] = host
+    vlans = str(info.get("vlans", ""))
+    if re.fullmatch(r"[0-9,=./]{0,200}", vlans):
+        out["vlans"] = vlans
+    cons = [c for c in info.get("nm_connections", []) if isinstance(c, str) and re.fullmatch(r"pmon-vlan\d{1,4}", c)]
+    if cons:
+        out["nm_connections"] = cons
+    return out
+
+
+def install(relay: Relay) -> dict:
+    try:
+        return json.loads(relay.install_json or "{}") or {"method": "unbekannt"}
+    except ValueError:
+        return {"method": "unbekannt"}

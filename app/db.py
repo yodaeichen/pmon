@@ -61,6 +61,7 @@ def init_db() -> None:
 # Spalten, die nach Version 1.0 dazugekommen sind (create_all ergänzt keine Spalten)
 _NEW_COLUMNS = {
     "devices": {"mac": "VARCHAR(40) DEFAULT ''", "mac_manual": "BOOLEAN DEFAULT 0"},
+    "relays": {"install_json": "TEXT DEFAULT '{}'"},
 }
 
 

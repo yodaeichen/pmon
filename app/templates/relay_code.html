@@ -12,17 +12,22 @@
   <h3>Einmalcode</h3>
   <p style="font-size:1.8rem;letter-spacing:.12em" class="mono"><b>{{ code }}</b></p>
 
-  <h3 class="section">Linux, Raspberry Pi oder LXC (Debian/Ubuntu/Raspberry Pi OS)</h3>
-  <p class="small muted">Als root auf dem Gerät am Standort ausführen:</p>
-  <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">curl -fsSL {{ raw }}/relay/install.sh | PMON_URL={{ relay_url }} CODE={{ code }} bash</pre>
+  <h3 class="section">Proxmox: eigener Container inkl. VLANs (empfohlen)</h3>
+  <p class="small muted">Auf dem Proxmox-Host als root. Der Installer fragt per Dialog nach Speicher, Bridge, Hauptnetz und den VLANs, in denen geweckt werden soll, und richtet alles ein:</p>
+  <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">PMON_URL={{ relay_url }} CODE={{ code }} bash -c "$(curl -fsSL {{ raw }}/relay/proxmox-install.sh)"</pre>
+
+  <h3 class="section">Raspberry Pi, Mini-PC oder vorhandenes Linux (Debian/Ubuntu/Raspberry Pi OS)</h3>
+  <p class="small muted">Als root auf dem Gerät. Weitere VLANs legt der Installer per NetworkManager an, wenn du sie mitgibst (z. B. <code>VLANS=20,30</code>, Switch-Port muss die VLANs getaggt liefern):</p>
+  <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">curl -fsSL {{ raw }}/relay/install.sh | PMON_URL={{ relay_url }} CODE={{ code }} VLANS= bash</pre>
 
   <h3 class="section">Docker (z. B. Synology Container Manager, QNAP Container Station)</h3>
   <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">docker run -d --name pmon-relay --restart unless-stopped --network host \
-  -v pmon-relay:/var/lib/pmon-relay -e PMON_URL={{ relay_url }} -e CODE={{ code }} \
+  -v pmon-relay:/var/lib/pmon-relay -e PMON_RELAY_METHOD=docker \
+  -e PMON_URL={{ relay_url }} -e CODE={{ code }} \
   python:3.13-alpine sh -c "wget -qO /usr/local/bin/pmon-relay {{ raw }}/relay/pmon-relay.py &amp;&amp; exec python3 /usr/local/bin/pmon-relay run"</pre>
-  <p class="small muted">Wichtig bei Docker: <code>--network host</code>, sonst erreicht das Magic Packet das lokale Netz nicht.</p>
+  <p class="small muted">Wichtig bei Docker: <code>--network host</code>, sonst erreicht das Magic Packet das lokale Netz nicht. VLANs muss der Docker-Host selbst haben.</p>
 
-  <div class="callout small section">Hat der Standort mehrere Netze (VLANs), gib dem Relay in jedem Netz eine Schnittstelle (z. B. Trunk-Port beim Raspberry Pi oder weitere Netzwerkkarten am LXC). Das Relay meldet seine Netze selbst; pmon wählt anhand der IP des Rechners das passende.</div>
+  <div class="callout small section">Das Relay meldet seine Netze selbst; pmon wählt beim Einschalten anhand der IP des Rechners das passende VLAN. Deinstallieren geht später über „Relays → Deinstallieren“ – pmon zeigt dort den Befehl passend zur Installationsart.</div>
   <div class="btns section"><a class="btn btn-primary" href="/relays">Zur Relay-Übersicht</a></div>
 </div>
 {% endblock %}

@@ -393,6 +393,23 @@ def main():
         assert c.get("/login", headers={"host": "relay.mbit.solutions"}).status_code == 404
         assert c.post("/relay/api/v1/poll", json={"no_wait": True},
                       headers={**hdr, "host": "relay.mbit.solutions"}).status_code == 200
+        # Installationsart melden → passender Deinstallationsbefehl
+        c.post("/relay/api/v1/poll", json={"no_wait": True, "install": {
+            "method": "proxmox-lxc", "ctid": 151, "pve_host": "prox", "vlans": "20,30=10.0.30.5/24"}}, headers=hdr)
+        r = c.get("/relays")
+        assert "Proxmox-Container 151" in r.text and "Deinstallieren" in r.text
+        r = c.get(f"/relays/{cred['relay_id']}/deinstallieren")
+        assert "CTID=151 bash -c" in r.text and "relay/uninstall.sh" in r.text and "auf prox" in r.text, r.text[:600]
+        c.post("/relay/api/v1/poll", json={"no_wait": True, "install": {
+            "method": "linux", "nm_connections": ["pmon-vlan20", "evil;rm -rf /"]}}, headers=hdr)
+        r = c.get(f"/relays/{cred['relay_id']}/deinstallieren")
+        assert "uninstall.sh | bash" in r.text and "pmon-vlan20" in r.text and "evil" not in r.text
+        c.post("/relay/api/v1/poll", json={"no_wait": True, "install": {"method": "$(reboot)", "ctid": "x"}}, headers=hdr)
+        r = c.get(f"/relays/{cred['relay_id']}/deinstallieren")
+        assert "nicht bekannt" in r.text and "reboot" not in r.text
+        r = c.post("/relays/neu", data={"name": "Test", "tenant_id": str(eichen.id), "csrf": tok})
+        assert "relay/proxmox-install.sh" in r.text and "PMON_RELAY_METHOD=docker" in r.text
+
         # Sperren
         r = c.post(f"/relays/{cred['relay_id']}", data={"name": "Eichen Gerätehaus", "csrf": tok})
         assert "gesperrt" in r.text

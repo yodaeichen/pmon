@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_m.html" import icon, csrf_field with context %}
+{% macro cmd(text) %}<pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">{{ text }}</pre>{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ icon("trash-2") }} Relay deinstallieren</span>
+    <h1>{{ r.name }}</h1>
+    <p>Installiert als: <b>{{ methods.get(info.method, "unbekannt") }}</b>{% if info.ctid %} · Container {{ info.ctid }}{% if info.pve_host %} auf {{ info.pve_host }}{% endif %}{% endif %}{% if info.vlans %} · VLANs {{ info.vlans }}{% endif %}</p>
+  </div>
+  <a class="btn btn-outline" href="/relays">Zurück</a>
+</div>
+
+<div class="card">
+  <h3>1. Auf dem Gerät entfernen</h3>
+  {% set m = info.method %}
+  {% if m == "proxmox-lxc" and info.ctid %}
+    <p>Auf dem Proxmox-Host <b>{{ info.pve_host or "" }}</b> als root ausführen. Der Container wird nur gelöscht, wenn er als pmon-relay gekennzeichnet ist:</p>
+    {{ cmd('CTID=' ~ info.ctid ~ ' bash -c "$(curl -fsSL ' ~ raw ~ '/relay/uninstall.sh)"') }}
+    <p class="small muted">Damit verschwinden auch alle VLAN-Schnittstellen des Containers. Am Proxmox-Host selbst wurde nichts verändert.</p>
+  {% elif m == "docker" %}
+    <p>Auf dem Docker-Host (z. B. NAS) ausführen:</p>
+    {{ cmd('docker rm -f pmon-relay && docker volume rm pmon-relay') }}
+  {% elif m == "linux" %}
+    <p>Auf dem Relay-Gerät als root ausführen. Entfernt Dienst, Programm, Zugangsdaten und Dienstbenutzer{% if info.nm_connections %} sowie die vom Installer angelegten VLAN-Verbindungen ({{ info.nm_connections|join(", ") }}){% endif %}:</p>
+    {{ cmd('curl -fsSL ' ~ raw ~ '/relay/uninstall.sh | bash') }}
+    {% if info.nm_connections %}<p class="small muted">VLAN-Verbindungen behalten: <code>KEEP_VLANS=1</code> vor <code>bash</code> setzen.</p>{% endif %}
+  {% else %}
+    <p>Die Installationsart ist nicht bekannt (Relay älter als Version 1.1 oder noch nie verbunden). Passenden Befehl wählen:</p>
+    <p><b>Proxmox-Container</b> – auf dem Proxmox-Host:</p>{{ cmd('CTID=<Container-ID> bash -c "$(curl -fsSL ' ~ raw ~ '/relay/uninstall.sh)"') }}
+    <p><b>Linux / Raspberry Pi</b> – auf dem Gerät:</p>{{ cmd('curl -fsSL ' ~ raw ~ '/relay/uninstall.sh | bash') }}
+    <p><b>Docker</b>:</p>{{ cmd('docker rm -f pmon-relay && docker volume rm pmon-relay') }}
+  {% endif %}
+
+  <h3 class="section">2. In pmon löschen</h3>
+  <p>Damit wird der Schlüssel des Relays sofort ungültig – auch falls das Gerät nicht mehr erreichbar ist oder verloren ging.</p>
+  <form method="post" action="/relays/{{ r.id }}/loeschen" data-confirm="Relay „{{ r.name }}“ in pmon löschen?">{{ csrf_field() }}
+    <button class="btn btn-danger">{{ icon("trash-2") }} Relay in pmon löschen</button></form>
+</div>
+{% endblock %}

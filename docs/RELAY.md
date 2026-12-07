@@ -55,30 +55,64 @@ Port 443 ist für den NPM bereits freigegeben, weitere Portfreigaben braucht es 
 
 ## Relay installieren
 
-In pmon unter **Relays → Neues Relay** Name und Kunde angeben. pmon zeigt einen **Einmalcode** und die fertigen Befehle.
+In pmon unter **Relays → Neues Relay** Name und Kunde angeben. pmon zeigt einen **Einmalcode** und die fertigen Befehle für jede Variante.
 
-**Raspberry Pi, Mini-PC oder Debian-LXC** (als root):
+### Proxmox: eigener Container inkl. VLANs (empfohlen)
+Auf dem Proxmox-Host als root:
+```bash
+PMON_URL=https://relay.mbit.solutions CODE=ABCD-EFGH-JKLM \
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/yodaeichen/pmon/main/relay/proxmox-install.sh)"
+```
+Der Installer arbeitet mit Dialogen wie die Proxmox Helper Scripts:
+
+- **Standard:** 1 Kern, 256 MB RAM, 2 GB, DHCP. Danach fragt er nur, **in welchen VLANs** das Relay wecken soll.
+- **Erweitert:** zusätzlich Container-ID, Hostname, Speicher, Bridge, VLAN und Adresse des Hauptnetzes, DNS und Autostart.
+- **VLAN-Eingabe:** `20,30,40` für DHCP in allen drei, `20,30=10.0.30.5/24` für eine feste Adresse in VLAN 30.
+
+Für jedes VLAN bekommt der Container eine eigene Netzwerkkarte, bewusst **ohne Gateway**, das Relay routet also nicht zwischen den Netzen. Der Container ist als `pmon-relay` gekennzeichnet. Ist die Bridge nicht VLAN-fähig, bricht der Installer vorher mit einem Hinweis ab (*System → Netzwerk → vmbr0 → „VLAN aware“*).
+
+Ohne Dialoge, z. B. für eine Kundenvorlage:
+```bash
+MODE=auto VLANS="20,30" PMON_URL=… CODE=… bash -c "$(curl -fsSL …/relay/proxmox-install.sh)"
+```
+Weitere VLANs später: `pct set <CTID> -net3 name=eth3,bridge=vmbr0,tag=40,ip=dhcp`. Das Relay meldet sie von selbst an pmon.
+
+### Raspberry Pi, Mini-PC oder vorhandenes Linux
+Als root auf dem Gerät:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yodaeichen/pmon/main/relay/install.sh \
-  | PMON_URL=https://relay.mbit.solutions CODE=ABCD-EFGH-JKLM bash
+  | PMON_URL=https://relay.mbit.solutions CODE=ABCD-EFGH-JKLM VLANS=20,30 bash
 ```
+Mit `VLANS` legt der Installer die VLAN-Schnittstellen per NetworkManager an (Raspberry Pi OS Bookworm, Debian/Ubuntu mit NetworkManager):
 
-**Docker**, z. B. Synology Container Manager oder QNAP Container Station:
+- Namen `pmon-vlan20`, `pmon-vlan30` …
+- DHCP oder feste Adresse wie oben
+- ohne Standardroute
+
+Der Switch-Port muss diese VLANs **getaggt** liefern (UniFi: *Port Manager → Tagged VLANs*). Ohne `VLANS` richtet er nur das Relay ein.
+
+### Docker (z. B. Synology Container Manager, QNAP Container Station)
 ```bash
 docker run -d --name pmon-relay --restart unless-stopped --network host \
-  -v pmon-relay:/var/lib/pmon-relay -e PMON_URL=https://relay.mbit.solutions -e CODE=ABCD-EFGH-JKLM \
+  -v pmon-relay:/var/lib/pmon-relay -e PMON_RELAY_METHOD=docker \
+  -e PMON_URL=https://relay.mbit.solutions -e CODE=ABCD-EFGH-JKLM \
   python:3.13-alpine sh -c "wget -qO /usr/local/bin/pmon-relay https://raw.githubusercontent.com/yodaeichen/pmon/main/relay/pmon-relay.py && exec python3 /usr/local/bin/pmon-relay run"
 ```
-`--network host` ist nötig, sonst erreicht das Magic Packet das lokale Netz nicht.
+`--network host` ist nötig, sonst erreicht das Magic Packet das lokale Netz nicht. VLANs muss hier der Docker-Host selbst haben.
 
-**Proxmox-LXC beim Kunden oder bei dir:** einen kleinen unprivilegierten Debian-Container anlegen (1 Kern, 128 MB RAM, 2 GB), darin den Linux-Befehl ausführen.
+**Nicht auf der UniFi Dream Machine oder anderen Firewalls/Gateways installieren:** Firmware-Updates entfernen eigene Software, und auf dem Gateway sollte so wenig Zusatzsoftware wie möglich laufen.
 
-**Mehrere Netze/VLANs am Standort:** Das Relay braucht in jedem Netz eine Schnittstelle:
+## Deinstallieren
 
-- **Raspberry Pi:** Trunk-Port mit VLAN-Schnittstellen
-- **LXC:** weitere Netzwerkkarten mit VLAN-Tag
+In pmon unter **Relays → Bearbeiten → Deinstallieren …** steht der passende Befehl. pmon kennt die Installationsart, weil das Relay sie meldet.
 
-Das Relay meldet seine Netze selbst an pmon. Die Seite **Relays** zeigt sie an.
+| Installiert als | Befehl | Was passiert |
+|---|---|---|
+| Proxmox-Container | auf dem Proxmox-Host: `CTID=151 bash -c "$(curl -fsSL …/relay/uninstall.sh)"` | Der Container wird gestoppt und gelöscht, mit ihm alle VLAN-Schnittstellen. Container ohne Kennzeichnung `pmon-relay` werden **nicht** angefasst. |
+| Linux / Raspberry Pi | auf dem Gerät: `curl -fsSL …/relay/uninstall.sh \| bash` | Entfernt werden Dienst, Programm, Zugangsdaten, Dienstbenutzer und die vom Installer angelegten VLAN-Verbindungen `pmon-vlan…`. Mit `KEEP_VLANS=1` bleiben die VLANs. |
+| Docker | `docker rm -f pmon-relay && docker volume rm pmon-relay` | Container und Zugangsdaten werden gelöscht. |
+
+Danach das Relay **in pmon löschen**. Dafür gibt es auf derselben Seite einen Knopf. Sein Schlüssel ist dann sofort ungültig, auch wenn das Gerät verloren ging. Die Skripte fragen vor dem Löschen nach, mit `YES=1` laufen sie ohne Rückfrage.
 
 ## Bedienung
 

@@ -437,6 +437,7 @@ def relays_page(request: Request, user: User = Depends(require_manager), db: Ses
     return render(request, "relays.html", {
         "user": user, "title": "Relays", "relays": relays, "codes": codes, "jobs": jobs,
         "tenants": visible_tenants(db, user), "networks": rl.networks, "is_online": rl.is_online,
+        "install": rl.install, "methods": rl.METHODS,
         "jobs_running": any(j.status in ("wartend", "abgeholt") for j in jobs),
     })
 
@@ -467,6 +468,19 @@ async def relay_save(request: Request, rid: int, name: str = Form(...), enabled:
     db.commit()
     flash(request, f"Relay „{r.name}“ gespeichert" + ("." if r.enabled else " und gesperrt."))
     return back("/relays")
+
+
+@router.get("/relays/{rid}/deinstallieren", response_class=HTMLResponse)
+def relay_uninstall(request: Request, rid: int, user: User = Depends(require_manager), db: Session = Depends(get_db)):
+    r = db.get(Relay, rid)
+    if not r or r.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    from .config import settings as cfg
+
+    return render(request, "relay_uninstall.html", {
+        "user": user, "title": f"{r.name} deinstallieren", "r": r, "info": rl.install(r), "methods": rl.METHODS,
+        "raw": f"https://raw.githubusercontent.com/{cfg.repo}/main",
+    })
 
 
 @router.post("/relays/{rid}/loeschen")

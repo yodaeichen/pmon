@@ -19,7 +19,7 @@
   {% for r in relays %}
     <tr>
       <td><b>{{ r.name }}</b>{% if not r.enabled %} <span class="badge p-sofort">gesperrt</span>{% endif %}
-        <div class="sub">ID {{ r.id }} · v{{ r.version or "?" }}</div></td>
+        <div class="sub">ID {{ r.id }} · v{{ r.version or "?" }}{% set inf = install(r) %}{% if inf.method != "unbekannt" %} · {{ methods.get(inf.method) }}{% if inf.ctid %} {{ inf.ctid }}{% endif %}{% endif %}</div></td>
       <td>{{ r.tenant.name if r.tenant }}</td>
       <td class="small">{% for n in networks(r) %}<div class="mono">{{ n.cidr }} <span class="muted">({{ n.iface }})</span></div>{% else %}<span class="muted">noch keine gemeldet</span>{% endfor %}</td>
       <td class="nowrap">{% if is_online(r) %}<span class="badge b-ok"><span class="dot on"></span>verbunden</span>{% else %}<span class="badge p-hoch"><span class="dot off"></span>getrennt</span>{% endif %}
@@ -31,8 +31,11 @@
           <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if r.enabled }}> aktiv (abwählen = sofort sperren)</label>
           <button class="btn btn-primary btn-sm" style="margin-top:8px">Speichern</button>
         </form>
-        <form method="post" action="/relays/{{ r.id }}/loeschen" data-confirm="Relay „{{ r.name }}“ löschen? Sein Schlüssel wird sofort ungültig." style="margin-top:8px">{{ csrf_field() }}
-          <button class="btn btn-danger btn-sm">{{ icon("trash-2") }} Löschen</button></form>
+        <div class="btns" style="margin-top:8px">
+          <a class="btn btn-outline btn-sm" href="/relays/{{ r.id }}/deinstallieren">Deinstallieren …</a>
+          <form method="post" action="/relays/{{ r.id }}/loeschen" class="inline" data-confirm="Relay „{{ r.name }}“ löschen? Sein Schlüssel wird sofort ungültig.">{{ csrf_field() }}
+            <button class="btn btn-danger btn-sm">{{ icon("trash-2") }} Nur in pmon löschen</button></form>
+        </div>
       </details></td>
     </tr>
   {% else %}

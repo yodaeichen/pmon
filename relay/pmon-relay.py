@@ -32,11 +32,25 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_STATE = os.environ.get("STATE_DIR", "/var/lib/pmon-relay")
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 CLOCK_SKEW = 120          # Sekunden Toleranz für die Ablaufzeit
 ALLOW_LOOPBACK = os.environ.get("PMON_RELAY_ALLOW_LOOPBACK") == "1"   # nur für Tests
+
+
+def install_info(state_dir: str) -> dict:
+    """Wie das Relay installiert wurde (für den passenden Deinstallationsbefehl in pmon)."""
+    info = {}
+    try:
+        with open(os.path.join(state_dir, "install.json")) as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        pass
+    if os.environ.get("PMON_RELAY_METHOD"):
+        info["method"] = os.environ["PMON_RELAY_METHOD"]
+    info.setdefault("method", "unbekannt")
+    return info
 
 
 def log(msg: str) -> None:
@@ -233,7 +247,7 @@ def cmd_run(args) -> int:
         try:
             res = post(api(url, "/relay/api/v1/poll"),
                        {"version": VERSION, "hostname": socket.gethostname(), "networks": networks,
-                        "results": results}, headers)
+                        "results": results, "install": install_info(args.state)}, headers)
             results = []
             backoff = 5
         except urllib.error.HTTPError as e:

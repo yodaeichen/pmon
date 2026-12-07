@@ -205,6 +205,7 @@ class Relay(Base):
     hostname = Column(String(200), default="")
     version = Column(String(40), default="")
     networks_json = Column(Text, default="[]")
+    install_json = Column(Text, default="{}")   # Installationsart, vom Relay gemeldet
     remote_addr = Column(String(80), default="")
     created_at = Column(DateTime, default=utcnow)
     enrolled_at = Column(DateTime)

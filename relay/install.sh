@@ -14,6 +14,9 @@ BRANCH="${BRANCH:-main}"
 RAW="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
 PMON_URL="${PMON_URL:-}"
 CODE="${CODE:-}"
+INSTALL_METHOD="${INSTALL_METHOD:-linux}"     # linux | proxmox-lxc (vom Proxmox-Installer gesetzt)
+VLANS="${VLANS:-}"                             # nur Pi/Linux: VLAN-Schnittstellen anlegen, z. B. "20,30=10.0.30.5/24"
+PARENT_IF="${PARENT_IF:-}"                     # Schnittstelle für die VLANs (Standard: die mit Standardroute)
 APP_DIR=/opt/pmon-relay
 STATE_DIR=/var/lib/pmon-relay
 SVC_USER=pmon-relay
@@ -46,6 +49,62 @@ install -m 755 "$tmp" "${APP_DIR}/pmon-relay.py"
 rm -f "$tmp"
 ln -sf "${APP_DIR}/pmon-relay.py" /usr/local/bin/pmon-relay
 ln -sf "${APP_DIR}/pmon-relay.py" /usr/bin/pmon-relay
+
+# ---------- optionale VLAN-Schnittstellen (NetworkManager, z. B. Raspberry Pi OS)
+NM_CONS=()
+if [ -n "$VLANS" ] && [ "$INSTALL_METHOD" = "linux" ]; then
+  command -v nmcli >/dev/null || die "VLANS gesetzt, aber NetworkManager (nmcli) fehlt – VLAN-Schnittstellen bitte selbst anlegen."
+  [ -n "$PARENT_IF" ] || PARENT_IF="$(ip route show default 2>/dev/null | awk '{for(n=1;n<=NF;n++) if($n=="dev"){print $(n+1); exit}}')"
+  [ -n "$PARENT_IF" ] || die "Schnittstelle für die VLANs nicht gefunden – PARENT_IF=eth0 setzen."
+  IFS=',' read -ra items <<< "${VLANS// /}"
+  for item in "${items[@]}"; do
+    [ -n "$item" ] || continue
+    tag="${item%%=*}"; addr="dhcp"; [[ "$item" == *=* ]] && addr="${item#*=}"
+    [[ "$tag" =~ ^[0-9]+$ ]] && [ "$tag" -ge 1 ] && [ "$tag" -le 4094 ] || die "VLAN „$tag“ ungültig."
+    con="pmon-vlan${tag}"
+    ifn="${PARENT_IF:0:9}.${tag}"
+    if nmcli -t -f NAME con show | grep -qx "$con"; then
+      say "VLAN ${tag}: Verbindung ${con} besteht bereits"
+    else
+      say "VLAN ${tag} auf ${PARENT_IF} anlegen (${addr})"
+      if [ "$addr" = "dhcp" ]; then
+        nmcli con add type vlan con-name "$con" ifname "$ifn" dev "$PARENT_IF" id "$tag" \
+          ipv4.method auto ipv4.never-default yes ipv6.method disabled >/dev/null
+      else
+        nmcli con add type vlan con-name "$con" ifname "$ifn" dev "$PARENT_IF" id "$tag" \
+          ipv4.method manual ipv4.addresses "$addr" ipv4.never-default yes ipv6.method disabled >/dev/null
+      fi
+      nmcli con up "$con" >/dev/null || say "Hinweis: ${con} noch ohne Verbindung – ist der Switch-Port getaggt?"
+    fi
+    NM_CONS+=("$con")
+  done
+fi
+
+# ---------- Installationsart merken (für den Deinstallationsbefehl in pmon)
+python3 - "$STATE_DIR/install.json" "$INSTALL_METHOD" "${INSTALL_CTID:-}" "${INSTALL_PVE_HOST:-}" \
+  "${INSTALL_VLANS:-${VLANS// /}}" "${NM_CONS[*]:-}" <<'PY'
+import json, os, sys
+path, method, ctid, host, vlans, cons = sys.argv[1:7]
+old = {}
+if os.path.exists(path):
+    try:
+        old = json.load(open(path))
+    except ValueError:
+        old = {}
+new = {"method": method}
+if ctid: new["ctid"] = int(ctid)
+if host: new["pve_host"] = host
+if vlans: new["vlans"] = vlans
+if cons: new["nm_connections"] = sorted(set(cons.split()) | set(old.get("nm_connections", [])))
+if method == "linux" and old.get("method") == "proxmox-lxc":
+    new = {**old, **{k: v for k, v in new.items() if k != "method"}}   # Update im LXC: Art beibehalten
+else:
+    new = {**old, **new}
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(new, f, indent=1)
+PY
+chown "$SVC_USER:$SVC_USER" "$STATE_DIR/install.json"
 
 if [ ! -s "${STATE_DIR}/relay.json" ]; then
   [ -n "$PMON_URL" ] && [ -n "$CODE" ] || die "PMON_URL und CODE fehlen (Einmalcode aus pmon → Relays)."
@@ -100,3 +159,4 @@ echo
 python3 "${APP_DIR}/pmon-relay.py" --state "$STATE_DIR" status
 echo
 say "Fertig. Protokoll: journalctl -u pmon-relay -f   ·   Aktualisieren: pmon-relay-update"
+say "Deinstallieren: pmon → Relays → Deinstallieren zeigt den passenden Befehl."
