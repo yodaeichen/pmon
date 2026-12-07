@@ -16,6 +16,11 @@ Ein Open-Source-Projekt von [MB-IT Solutions](https://www.mbit.solutions) · pow
 - **Kunden & Rechte:** Es gibt drei Rollen: Administrator, Techniker und Leser. Leser-Zugänge sind auf einzelne Kunden beschränkbar, z. B. für Kunden selbst.
 - **Benachrichtigung** per E-Mail (SMTP, z. B. mailcow) oder Webhook (z. B. DIVERA Gateway, Teams, n8n). Gemeldet werden neue Funde mit hoher Priorität.
 - **CSV-Export,** Risiko akzeptieren mit Begründung, Scan-Protokoll.
+- **Fernstart (Wake-on-LAN)** über ein einheitliches **pmon-relay** an jedem Standort:
+  - nur ausgehende Verbindungen, keine offenen Ports
+  - ausschließlich signierte Aufträge, kann nur Magic Packets senden
+  - läuft auf Raspberry Pi, LXC oder Docker
+  - Details: [docs/RELAY.md](docs/RELAY.md)
 - **Sicherheit:**
   - Zugangsdaten werden verschlüsselt gespeichert (Fernet).
   - SSH-Host-Schlüssel werden geprüft (TOFU).

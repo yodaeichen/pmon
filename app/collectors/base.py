@@ -33,6 +33,7 @@ class DeviceData:
     os_version: str = ""
     model: str = ""
     address: str = ""
+    mac: str = ""
     online: bool | None = None
     last_seen: datetime | None = None
     tenant_ref: str = ""  # z. B. Action1-Organisations-ID
@@ -53,6 +54,19 @@ class CollectResult:
     complete: bool = True
     # CVEs, die nicht abgefragt werden konnten – deren Funde bleiben unverändert offen
     keep_cves: set[str] = field(default_factory=set)
+
+
+def norm_mac(value) -> str:
+    """Erste gültige MAC-Adresse als AA:BB:CC:DD:EE:FF (Eingabe auch Liste/kommagetrennt)."""
+    import re
+
+    if isinstance(value, list):
+        value = ",".join(str(v) for v in value)
+    for part in re.split(r"[,;\s]+", str(value or "")):
+        hexs = re.sub(r"[^0-9A-Fa-f]", "", part)
+        if len(hexs) == 12 and hexs.upper() not in ("000000000000", "FFFFFFFFFFFF"):
+            return ":".join(hexs[i:i + 2] for i in range(0, 12, 2)).upper()
+    return ""
 
 
 class CollectorError(Exception):

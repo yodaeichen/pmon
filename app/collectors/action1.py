@@ -9,12 +9,13 @@ Pfade wie im offiziellen PowerShell-Modul PSAction1:
   GET  /apps/{org}/data/{endpoint}
 Antworten sind seitenweise ({items, total_items, next_page}, Parameter from/limit).
 """
+import re
 import time
 from datetime import datetime, timezone
 
 import httpx
 
-from .base import CollectorError, CollectResult, DeviceData, FindingData, no_stop, wait
+from .base import CollectorError, CollectResult, DeviceData, FindingData, no_stop, norm_mac, wait
 
 REGIONS = {
     "eu": ("Europa", "https://app.eu.action1.com/api/3.0"),
@@ -196,6 +197,7 @@ def collect(config: dict, secrets: dict, timeout: float = 30,
                     os_version=str(_first(ep, "os_version", "OS_version", "version")),
                     model=str(_first(ep, "model", "manufacturer")),
                     address=str(_first(ep, "address", "ip_address", "IP")),
+                    mac=_mac(_first(ep, "MAC", "mac", "mac_address", "MAC_address")),
                     online=online,
                     last_seen=_parse_dt(_first(ep, "last_seen", "last_seen_time", default=None)),
                     tenant_ref=org_id,
@@ -322,6 +324,10 @@ def test_connection(config: dict, secrets: dict, timeout: float = 15) -> str:
         raise CollectorError(f"Action1-API nicht erreichbar: {exc}") from exc
     finally:
         cli.close()
+
+
+def _mac(value) -> str:
+    return norm_mac(value)
 
 
 def _kind_from_os(os_name) -> str:

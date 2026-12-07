@@ -41,6 +41,7 @@
     <div class="form-grid">
       {{ secret("nvd_api_key", "NVD-API-Schlüssel", "kostenlos unter <a href=\"https://nvd.nist.gov/developers/request-an-api-key\" target=\"_blank\" rel=\"noopener\">nvd.nist.gov</a>") }}
       <div class="field"><label>Action1-Konsole</label><input type="url" name="action1_console_url" value="{{ s.action1_console_url }}"><div class="hint">für den Link „Action1-Konsole öffnen“</div></div>
+      <div class="field"><label>Öffentliche Adresse für Relays</label><input type="url" name="relay_url" value="{{ s.relay_url }}"><div class="hint">Über diese Adresse holen pmon-relays ihre Aufträge ab (z. B. https://relay.mbit.solutions). Dort ist nur die Relay-Schnittstelle erreichbar.</div></div>
       <div class="field"><label>Gerät gilt als veraltet nach (Tagen)</label><input type="number" name="stale_days" min="1" value="{{ s.stale_days }}"></div>
     </div>
   </div>

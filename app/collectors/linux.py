@@ -1,12 +1,13 @@
 """Linux-Server/-VMs/Proxmox per SSH – Paketliste wird über OSV.dev geprüft."""
 import re
 
-from .base import CollectorError, CollectResult, DeviceData
+from .base import CollectorError, CollectResult, DeviceData, norm_mac
 from .ssh import run_sections
 
 SECTIONS = {
     "osrelease": "cat /etc/os-release",
     "hostname": "hostname",
+    "mac": "i=$(ip route show default 2>/dev/null | awk '{for(n=1;n<=NF;n++) if($n==\"dev\"){print $(n+1); exit}}'); [ -n \"$i\" ] && cat /sys/class/net/$i/address",
     "machineid": "cat /etc/machine-id",
     "pve": "pveversion",
     "dpkg": "command -v dpkg-query >/dev/null && dpkg-query -W -f='${db:Status-Abbrev}\\t${Package}\\t${Version}\\t${source:Package}\\t${source:Version}\\n'",
@@ -56,6 +57,7 @@ def parse(sec: dict[str, str], config: dict) -> DeviceData:
         os=osr.get("PRETTY_NAME", "Linux"), os_version=osr.get("VERSION_ID", ""),
         model=pve.split(" (")[0] if pve else "", address=config.get("host", ""), online=True,
     )
+    dev.mac = norm_mac(sec.get("mac", ""))
     dev.osv_ecosystem = osv_ecosystem(osr)
     pkgs: dict[str, str] = {}
     for line in sec.get("dpkg", "").splitlines():

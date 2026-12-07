@@ -10,10 +10,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from . import notify, scanner, settings_store
+from . import relay as rl
 from .collectors import action1
 from .collectors.base import CollectorError
 from .db import get_db
-from .models import ROLES, Cve, Device, Finding, ScanRun, Software, Source, Tenant, User, utcnow
+from .collectors.base import norm_mac
+from .models import ROLES, Cve, Device, Finding, Relay, RelayCode, ScanRun, Software, Source, Tenant, User, WakeJob, utcnow
 from .remediation import steps as remediation_steps
 from .remediation import vendor_link
 from .risk import PRIORITIES, priority, sort_key
@@ -363,11 +365,132 @@ def device_detail(request: Request, did: int, sw: str = "", user: User = Depends
     if sw:
         sq = sq.filter(Software.name.ilike(f"%{sw}%"))
     software = sq.order_by(Software.name).limit(1500).all()
+    rl.expire_old(db)
+    jobs = db.query(WakeJob).filter(WakeJob.device_id == d.id).order_by(WakeJob.id.desc()).limit(5).all()
+    cands = rl.candidates(db, d) if user.can_manage else []
+    auto = rl.auto_target(db, d) if user.can_manage else None
     return render(request, "device_detail.html", {
         "user": user, "title": d.name, "d": d, "open": open_f, "other": other[:100],
         "software": software, "sw": sw, "kinds": KIND_LABELS, "vendor": vendor_link(d),
         "sw_total": db.query(Software).filter(Software.device_id == d.id).count(),
+        "jobs": jobs, "cands": cands, "auto": auto, "is_online": rl.is_online,
+        "jobs_running": any(j.status in ("wartend", "abgeholt") for j in jobs),
     })
+
+
+@router.post("/geraete/{did}/mac")
+async def device_mac(request: Request, did: int, mac: str = Form(""), user: User = Depends(require_manager),
+                     db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    d = db.get(Device, did)
+    if not d or d.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    if mac.strip():
+        m = norm_mac(mac)
+        if not m:
+            flash(request, "Ungültige MAC-Adresse (Format AA:BB:CC:DD:EE:FF).", "err")
+            return back(f"/geraete/{did}")
+        d.mac, d.mac_manual = m, True
+        flash(request, f"MAC-Adresse {m} gespeichert – Scans überschreiben sie nicht mehr.")
+    else:
+        d.mac, d.mac_manual = "", False
+        flash(request, "MAC-Adresse entfernt – sie wird beim nächsten Scan wieder übernommen, falls bekannt.")
+    db.commit()
+    return back(f"/geraete/{did}")
+
+
+@router.post("/geraete/{did}/einschalten")
+async def device_wake(request: Request, did: int, target: str = Form("auto"), user: User = Depends(require_manager),
+                      db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    d = db.get(Device, did)
+    if not d or d.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    try:
+        if target == "auto":
+            t = rl.auto_target(db, d)
+            if not t:
+                raise rl.RelayError("Kein passendes Relay gefunden – bitte Relay und Netz auswählen.")
+            relay, net = t[0], t[1]
+        else:
+            rid, _, bc = target.partition("|")
+            relay = db.get(Relay, int(rid))
+            if not relay:
+                raise rl.RelayError("Relay nicht gefunden.")
+            net = {"broadcast": bc}
+        job = rl.create_job(db, d, relay, net["broadcast"], user.username)
+        hint = "" if rl.is_online(relay) else " Das Relay ist gerade nicht verbunden – der Auftrag wartet 10 Minuten."
+        flash(request, f"Weckauftrag an „{relay.name}“ ({job.broadcast}) erteilt.{hint}")
+    except (rl.RelayError, ValueError) as exc:
+        flash(request, str(exc), "err")
+    return back(f"/geraete/{did}")
+
+
+# ----------------------------------------------------------------- Relays
+@router.get("/relays", response_class=HTMLResponse)
+def relays_page(request: Request, user: User = Depends(require_manager), db: Session = Depends(get_db)):
+    rl.expire_old(db)
+    tids = {t.id for t in visible_tenants(db, user)}
+    relays = [r for r in db.query(Relay).order_by(Relay.name).all() if r.tenant_id in tids]
+    codes = [c for c in db.query(RelayCode).filter(RelayCode.used_at.is_(None), RelayCode.expires_at > utcnow())
+             .order_by(RelayCode.created_at.desc()).all() if c.tenant_id in tids]
+    jobs = [j for j in db.query(WakeJob).order_by(WakeJob.id.desc()).limit(100).all()
+            if j.relay and j.relay.tenant_id in tids][:50]
+    return render(request, "relays.html", {
+        "user": user, "title": "Relays", "relays": relays, "codes": codes, "jobs": jobs,
+        "tenants": visible_tenants(db, user), "networks": rl.networks, "is_online": rl.is_online,
+        "jobs_running": any(j.status in ("wartend", "abgeholt") for j in jobs),
+    })
+
+
+@router.post("/relays/neu", response_class=HTMLResponse)
+async def relay_new(request: Request, name: str = Form(...), tenant_id: int = Form(...),
+                    user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    if tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(403)
+    code = rl.new_code(db, name, tenant_id, user.username)
+    url = settings_store.get(db, "relay_url") or ""
+    from .config import settings as cfg
+
+    return render(request, "relay_code.html", {
+        "user": user, "title": "Neues Relay", "code": code, "name": name, "relay_url": url,
+        "tenant": db.get(Tenant, tenant_id), "raw": f"https://raw.githubusercontent.com/{cfg.repo}/main",
+    })
+
+
+@router.post("/relays/{rid}")
+async def relay_save(request: Request, rid: int, name: str = Form(...), enabled: str = Form(""),
+                     user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    r = db.get(Relay, rid)
+    if not r or r.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    r.name = name.strip()[:160] or r.name
+    r.enabled = enabled == "on"
+    db.commit()
+    flash(request, f"Relay „{r.name}“ gespeichert" + ("." if r.enabled else " und gesperrt."))
+    return back("/relays")
+
+
+@router.post("/relays/{rid}/loeschen")
+async def relay_delete(request: Request, rid: int, user: User = Depends(require_manager),
+                       db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    r = db.get(Relay, rid)
+    if r and r.tenant_id in {t.id for t in visible_tenants(db, user)}:
+        db.query(WakeJob).filter(WakeJob.relay_id == r.id).delete()
+        db.query(RelayCode).filter(RelayCode.relay_id == r.id).update({RelayCode.relay_id: None})
+        db.delete(r)
+        db.commit()
+        flash(request, "Relay gelöscht – sein Schlüssel ist ab sofort ungültig.")
+    return back("/relays")
+
+
+@router.post("/relays/codes/{cid}/loeschen")
+async def relay_code_delete(request: Request, cid: int, user: User = Depends(require_manager),
+                            db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    c = db.get(RelayCode, cid)
+    if c and c.tenant_id in {t.id for t in visible_tenants(db, user)}:
+        db.delete(c)
+        db.commit()
+        flash(request, "Einmalcode widerrufen.")
+    return back("/relays")
 
 
 # ---------------------------------------------------------------- Kunden
@@ -403,6 +526,10 @@ async def tenant_delete(request: Request, tid: int, user: User = Depends(require
             db.query(Software).filter(Software.device_id == d.id).delete()
             db.delete(d)
         db.query(Source).filter(Source.tenant_id == t.id).update({Source.tenant_id: None})
+        for r in db.query(Relay).filter(Relay.tenant_id == t.id).all():
+            db.query(WakeJob).filter(WakeJob.relay_id == r.id).delete()
+            db.delete(r)
+        db.query(RelayCode).filter(RelayCode.tenant_id == t.id).delete()
         db.delete(t)
         db.commit()
         flash(request, "Kunde samt Geräten und Funden gelöscht.")
@@ -621,6 +748,7 @@ async def settings_save(request: Request, user: User = Depends(require_admin), d
         "notify_min_priority": form.get("notify_min_priority") if form.get("notify_min_priority") in ("sofort", "hoch") else "hoch",
         "stale_days": max(1, int(form.get("stale_days") or 7)),
         "action1_console_url": form.get("action1_console_url", "").strip().rstrip("/"),
+        "relay_url": form.get("relay_url", "").strip().rstrip("/"),
     }
     settings_store.set_many(db, vals)
     settings_store.set_secrets(db, {k: form.get(k, "").strip() for k in settings_store.SECRET_KEYS})

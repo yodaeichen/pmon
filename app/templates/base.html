@@ -16,7 +16,7 @@
     <nav class="nav">
       {% macro nav(href, label) %}<a href="{{ href }}" class="{{ 'active' if (path == href or (href != '/' and path.startswith(href))) }}">{{ label }}</a>{% endmacro %}
       {{ nav("/", "Übersicht") }}{{ nav("/schwachstellen", "Schwachstellen") }}{{ nav("/geraete", "Geräte") }}
-      {% if user.can_manage %}<span class="sep"></span>{{ nav("/kunden", "Kunden") }}{{ nav("/quellen", "Quellen") }}{{ nav("/protokoll", "Protokoll") }}{% endif %}
+      {% if user.can_manage %}<span class="sep"></span>{{ nav("/kunden", "Kunden") }}{{ nav("/quellen", "Quellen") }}{{ nav("/relays", "Relays") }}{{ nav("/protokoll", "Protokoll") }}{% endif %}
       {% if user.is_admin %}<span class="sep"></span>{{ nav("/einstellungen", "Einstellungen") }}{{ nav("/benutzer", "Benutzer") }}{% endif %}
     </nav>
     <div class="userbox">

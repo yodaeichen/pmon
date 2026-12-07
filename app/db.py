@@ -55,3 +55,24 @@ def init_db() -> None:
     from . import models  # noqa: F401  (Modelle registrieren)
 
     Base.metadata.create_all(engine)
+    _add_missing_columns()
+
+
+# Spalten, die nach Version 1.0 dazugekommen sind (create_all ergänzt keine Spalten)
+_NEW_COLUMNS = {
+    "devices": {"mac": "VARCHAR(40) DEFAULT ''", "mac_manual": "BOOLEAN DEFAULT 0"},
+}
+
+
+def _add_missing_columns() -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in _NEW_COLUMNS.items():
+            if not insp.has_table(table):
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

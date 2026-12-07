@@ -99,6 +99,8 @@ class Device(Base):
     os_version = Column(String(120), default="")
     model = Column(String(120), default="")
     address = Column(String(200), default="")
+    mac = Column(String(40), default="")
+    mac_manual = Column(Boolean, default=False)  # von Hand gepflegt → Scans überschreiben nicht
     online = Column(Boolean)
     last_seen = Column(DateTime)
     last_scan = Column(DateTime)
@@ -188,3 +190,61 @@ class OsvCache(Base):
     id = Column(String(80), primary_key=True)
     data = Column(Text, default="{}")
     fetched_at = Column(DateTime, default=utcnow)
+
+
+class Relay(Base):
+    """pmon-relay an einem Standort – sendet Wake-on-LAN-Pakete im lokalen Netz."""
+
+    __tablename__ = "relays"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(160), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"))
+    token_hash = Column(String(64), default="")
+    sign_key_enc = Column(Text, default="")
+    enabled = Column(Boolean, default=True)
+    hostname = Column(String(200), default="")
+    version = Column(String(40), default="")
+    networks_json = Column(Text, default="[]")
+    remote_addr = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    enrolled_at = Column(DateTime)
+    last_seen = Column(DateTime)
+    tenant = relationship("Tenant")
+
+
+class RelayCode(Base):
+    """Einmalcode zur Anmeldung eines neuen Relays (24 Stunden gültig)."""
+
+    __tablename__ = "relay_codes"
+    id = Column(Integer, primary_key=True)
+    code_hash = Column(String(64), unique=True, nullable=False)
+    name = Column(String(160), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"))
+    created_by = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime)
+    relay_id = Column(Integer, ForeignKey("relays.id", ondelete="SET NULL"))
+    tenant = relationship("Tenant")
+
+
+class WakeJob(Base):
+    """Signierter Weckauftrag für ein Relay."""
+
+    __tablename__ = "wake_jobs"
+    id = Column(Integer, primary_key=True)
+    relay_id = Column(Integer, ForeignKey("relays.id", ondelete="CASCADE"), index=True)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"), index=True)
+    mac = Column(String(40), nullable=False)
+    broadcast = Column(String(40), nullable=False)
+    port = Column(Integer, default=9)
+    nonce = Column(String(64), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    status = Column(String(20), default="wartend", index=True)  # wartend | abgeholt | gesendet | fehler | abgelaufen
+    message = Column(Text, default="")
+    created_by = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    delivered_at = Column(DateTime)
+    done_at = Column(DateTime)
+    relay = relationship("Relay")
+    device = relationship("Device")

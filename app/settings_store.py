@@ -18,6 +18,7 @@ DEFAULTS: dict = {
     "notify_enabled": False,
     "stale_days": 7,
     "action1_console_url": "https://app.eu.action1.com",
+    "relay_url": "https://relay.mbit.solutions",
 }
 SECRET_KEYS = {"smtp_password", "nvd_api_key", "webhook_secret"}
 

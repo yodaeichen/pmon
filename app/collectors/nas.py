@@ -5,7 +5,7 @@ Pakete werden anschließend per CPE gegen die NVD geprüft.
 """
 import re
 
-from .base import CollectResult, CpeQuery, DeviceData
+from .base import CollectResult, CpeQuery, DeviceData, norm_mac
 from .ssh import run_sections
 
 # Paketname -> CPE-Präfix. Ergänzbar über das Feld „Zusätzliche CPE-Zuordnung" der Quelle.
@@ -29,6 +29,7 @@ SYNO_SECTIONS = {
     "hw": "cat /proc/sys/kernel/syno_hw_version",
     "synoinfo": "grep -E '^(upnpmodelname|unique)=' /etc/synoinfo.conf",
     "hostname": "hostname",
+    "mac": "i=$(ip route show default 2>/dev/null | awk '{for(n=1;n<=NF;n++) if($n==\"dev\"){print $(n+1); exit}}'); [ -n \"$i\" ] && cat /sys/class/net/$i/address",
     "packages": "for f in /var/packages/*/INFO; do echo \"== $f\"; "
                 "grep -E '^(package|version|displayname)=' \"$f\"; done",
 }
@@ -39,6 +40,7 @@ QNAP_SECTIONS = {
     "model": "getcfg System Model",
     "imodel": "getcfg System 'Internal Model'",
     "hostname": "hostname",
+    "mac": "i=$(ip route show default 2>/dev/null | awk '{for(n=1;n<=NF;n++) if($n==\"dev\"){print $(n+1); exit}}'); [ -n \"$i\" ] && cat /sys/class/net/$i/address",
     "qpkg": "cat /etc/config/qpkg.conf",
 }
 
@@ -80,7 +82,7 @@ def parse_synology(sec: dict[str, str], config: dict) -> DeviceData:
     dev = DeviceData(
         external_id=info.get("unique") or config.get("host", ""),
         name=name, kind="synology", os="Synology DSM", os_version=full, model=model,
-        address=config.get("host", ""), online=True,
+        address=config.get("host", ""), online=True, mac=norm_mac(sec.get("mac", "")),
     )
     if pv:
         dev.cpe_queries.append(CpeQuery(f"DSM {full}", "cpe:2.3:o:synology:diskstation_manager", full))
@@ -116,7 +118,7 @@ def parse_qnap(sec: dict[str, str], config: dict) -> DeviceData:
     dev = DeviceData(
         external_id=config.get("host", ""), name=name, kind="qnap", os=f"QNAP {label_os}",
         os_version=f"{full} (Build {build})" if build else full, model=model,
-        address=config.get("host", ""), online=True,
+        address=config.get("host", ""), online=True, mac=norm_mac(sec.get("mac", "")),
     )
     if full:
         dev.cpe_queries.append(CpeQuery(f"{label_os} {full}", "cpe:2.3:o:qnap:quts_hero" if hero

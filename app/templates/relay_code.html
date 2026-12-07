@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_m.html" import icon with context %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ icon("key-round") }} Neues Relay</span>
+    <h1>{{ name }}</h1>
+    <p>Kunde: {{ tenant.name if tenant }}. Der Einmalcode wird nur jetzt angezeigt, ist 24 Stunden gültig und nach der Anmeldung verbraucht.</p>
+  </div>
+</div>
+<div class="card">
+  <h3>Einmalcode</h3>
+  <p style="font-size:1.8rem;letter-spacing:.12em" class="mono"><b>{{ code }}</b></p>
+
+  <h3 class="section">Linux, Raspberry Pi oder LXC (Debian/Ubuntu/Raspberry Pi OS)</h3>
+  <p class="small muted">Als root auf dem Gerät am Standort ausführen:</p>
+  <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">curl -fsSL {{ raw }}/relay/install.sh | PMON_URL={{ relay_url }} CODE={{ code }} bash</pre>
+
+  <h3 class="section">Docker (z. B. Synology Container Manager, QNAP Container Station)</h3>
+  <pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">docker run -d --name pmon-relay --restart unless-stopped --network host \
+  -v pmon-relay:/var/lib/pmon-relay -e PMON_URL={{ relay_url }} -e CODE={{ code }} \
+  python:3.13-alpine sh -c "wget -qO /usr/local/bin/pmon-relay {{ raw }}/relay/pmon-relay.py &amp;&amp; exec python3 /usr/local/bin/pmon-relay run"</pre>
+  <p class="small muted">Wichtig bei Docker: <code>--network host</code>, sonst erreicht das Magic Packet das lokale Netz nicht.</p>
+
+  <div class="callout small section">Hat der Standort mehrere Netze (VLANs), gib dem Relay in jedem Netz eine Schnittstelle (z. B. Trunk-Port beim Raspberry Pi oder weitere Netzwerkkarten am LXC). Das Relay meldet seine Netze selbst; pmon wählt anhand der IP des Rechners das passende.</div>
+  <div class="btns section"><a class="btn btn-primary" href="/relays">Zur Relay-Übersicht</a></div>
+</div>
+{% endblock %}

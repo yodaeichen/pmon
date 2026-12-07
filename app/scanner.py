@@ -196,6 +196,8 @@ def store(db: Session, src: Source, result: CollectResult, started, should_stop=
             val = getattr(d, attr)
             if val:
                 setattr(dev, attr, val)
+        if d.mac and not dev.mac_manual:
+            dev.mac = d.mac
         dev.online = d.online
         dev.last_seen = d.last_seen or (utcnow() if src.kind != "action1" else dev.last_seen)
         dev.last_scan = utcnow()

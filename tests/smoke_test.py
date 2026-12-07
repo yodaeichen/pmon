@@ -145,7 +145,7 @@ SYNO = {
 }
 DEB = {
     "osrelease": 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\nVERSION_ID="12"',
-    "hostname": "pve-eichen", "machineid": "abc123", "pve": "pve-manager/8.2.4/faa83925 (running kernel: 6.8.8-2-pve)",
+    "hostname": "pve-eichen", "machineid": "abc123", "mac": "bc:24:11:aa:bb:cc", "pve": "pve-manager/8.2.4/faa83925 (running kernel: 6.8.8-2-pve)",
     "dpkg": "ii \topenssl\t3.0.14-1~deb12u2\topenssl\t3.0.14-1~deb12u2\nii \tlibssl3\t3.0.14-1~deb12u2\topenssl\t3.0.14-1~deb12u2\n"
             "ii \tbash\t5.2.15-2+b7\tbash\t5.2.15-2",
 }
@@ -319,6 +319,85 @@ def main():
         assert db.get(Source, ids[1]).last_status == "abgebrochen"
         db.close()
 
+        # ---------------- Fernstart über pmon-relay
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("pmon_relay", ROOT / "relay" / "pmon-relay.py")
+        relay_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(relay_mod)
+        db = SessionLocal()
+        pve = db.query(Device).filter_by(name="pve-eichen").one()
+        assert pve.mac == "BC:24:11:AA:BB:CC", pve.mac
+        pve_id, frisch_dev = pve.id, db.query(Device).filter_by(name="PC-BUERO-01").one().id
+        db.close()
+        r = c.get(f"/geraete/{pve_id}")
+        assert "Fernstart" in r.text and "noch kein Relay" in r.text
+        r = c.post("/relays/neu", data={"name": "Eichen Gerätehaus", "tenant_id": str(eichen.id), "csrf": tok})
+        m = re.search(r"<b>([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})</b>", r.text)
+        assert m and "relay/install.sh" in r.text and "--network host" in r.text, r.text[:500]
+        code = m.group(1)
+        nets = [{"iface": "eth0", "cidr": "10.0.0.0/24", "broadcast": "10.0.0.255", "address": "10.0.0.9"}]
+        r = c.post("/relay/api/v1/enroll", json={"code": "FALSCH-CODE-1234", "hostname": "x", "networks": nets})
+        assert r.status_code == 403
+        r = c.post("/relay/api/v1/enroll", json={"code": code.lower(), "hostname": "pi-eichen", "version": "1.0.0",
+                                                 "networks": nets})
+        assert r.status_code == 200, r.text
+        cred = r.json()
+        assert c.post("/relay/api/v1/enroll", json={"code": code, "networks": nets}).status_code == 403  # verbraucht
+        hdr = {"Authorization": "Bearer " + cred["token"], "X-Relay-Id": str(cred["relay_id"])}
+        assert c.post("/relay/api/v1/poll", json={"no_wait": True},
+                      headers={"Authorization": "Bearer falsch", "X-Relay-Id": str(cred["relay_id"])}).status_code == 401
+        r = c.post("/relay/api/v1/poll", json={"no_wait": True, "networks": nets, "version": "1.0.0"}, headers=hdr)
+        assert r.status_code == 200 and r.json()["jobs"] == []
+        # Gerät pve-eichen hat die Adresse 10.0.0.2 → Netz 10.0.0.0/24 passt automatisch
+        db = SessionLocal()
+        db.get(Device, pve_id).address = "10.0.0.2"
+        db.commit()
+        db.close()
+        r = c.get(f"/geraete/{pve_id}")
+        assert "Automatisch: Eichen Gerätehaus – 10.0.0.0/24" in r.text, r.text[r.text.find("Fernstart"):][:800]
+        r = c.post(f"/geraete/{pve_id}/einschalten", data={"target": "auto", "csrf": tok})
+        assert "Weckauftrag an „Eichen Gerätehaus“" in r.text, r.text[:300]
+        r = c.post("/relay/api/v1/poll", json={"no_wait": True}, headers=hdr)
+        jobs = r.json()["jobs"]
+        assert len(jobs) == 1 and jobs[0]["mac"] == "BC:24:11:AA:BB:CC" and jobs[0]["broadcast"] == "10.0.0.255"
+        job = jobs[0]
+        local = [{"broadcast": "10.0.0.255"}]
+        assert relay_mod.check_job(job, cred["relay_id"], cred["sign_key"], {}, local) is None
+        assert "Signatur" in relay_mod.check_job({**job, "mac": "11:22:33:44:55:66"}, cred["relay_id"], cred["sign_key"], {}, local)
+        assert "Signatur" in relay_mod.check_job(job, cred["relay_id"], "00" * 32, {}, local)
+        assert "bereits" in relay_mod.check_job(job, cred["relay_id"], cred["sign_key"], {job["nonce"]: job["expires"]}, local)
+        assert "Netzen" in relay_mod.check_job(job, cred["relay_id"], cred["sign_key"], {}, [{"broadcast": "192.168.1.255"}])
+        assert "abgelaufen" in relay_mod.check_job(job, cred["relay_id"], cred["sign_key"], {}, local, now=job["expires"] + 999)
+        assert relay_mod.check_job(job, 999, cred["sign_key"], {}, local) is not None
+        # zweite Abfrage liefert den Auftrag nicht erneut
+        assert c.post("/relay/api/v1/poll", json={"no_wait": True}, headers=hdr).json()["jobs"] == []
+        r = c.post("/relay/api/v1/poll", json={"no_wait": True, "results": [
+            {"id": job["id"], "status": "gesendet", "message": "Magic Packet gesendet"}]}, headers=hdr)
+        r = c.get(f"/geraete/{pve_id}")
+        assert "gesendet" in r.text and "Magic Packet gesendet" in r.text
+        r = c.get("/relays")
+        assert "Eichen Gerätehaus" in r.text and "verbunden" in r.text and "10.0.0.0/24" in r.text
+        # Relay eines Kunden weckt keine Geräte anderer Kunden
+        r = c.post(f"/geraete/{frisch_dev}/einschalten", data={"target": f"{cred['relay_id']}|10.0.0.255", "csrf": tok})
+        assert "anderen Kunden" in r.text or "keine MAC" in r.text, r.text[:300]
+        r = c.post(f"/geraete/{frisch_dev}/mac", data={"mac": "aa-bb-cc-dd-ee-ff", "csrf": tok})
+        assert "AA:BB:CC:DD:EE:FF gespeichert" in r.text
+        r = c.post(f"/geraete/{frisch_dev}/einschalten", data={"target": f"{cred['relay_id']}|10.0.0.255", "csrf": tok})
+        assert "anderen Kunden" in r.text, r.text[:300]
+        # Fremdes Netz wird abgelehnt
+        r = c.post(f"/geraete/{pve_id}/einschalten", data={"target": f"{cred['relay_id']}|192.168.99.255", "csrf": tok})
+        assert "meldet das Relay nicht" in r.text
+        # Öffentliche Relay-Adresse zeigt nur die Relay-Schnittstelle
+        assert c.get("/", headers={"host": "relay.mbit.solutions"}).status_code == 404
+        assert c.get("/login", headers={"host": "relay.mbit.solutions"}).status_code == 404
+        assert c.post("/relay/api/v1/poll", json={"no_wait": True},
+                      headers={**hdr, "host": "relay.mbit.solutions"}).status_code == 200
+        # Sperren
+        r = c.post(f"/relays/{cred['relay_id']}", data={"name": "Eichen Gerätehaus", "csrf": tok})
+        assert "gesperrt" in r.text
+        assert c.post("/relay/api/v1/poll", json={"no_wait": True}, headers=hdr).status_code == 401
+
         # Risiko akzeptieren
         db = SessionLocal()
         fid = db.query(Finding).filter_by(cve_id="CVE-2024-4444").one().id
@@ -342,6 +421,7 @@ def main():
         assert r.status_code == 200 and "LG Eichen" in r.text and "Frisch" not in r.text
         assert "CVE-2024-1111" not in c.get("/schwachstellen").text
         assert c.get("/quellen").status_code == 403
+        assert c.get("/relays").status_code == 403
         assert c.get("/schwachstellen/CVE-2024-1111").status_code == 404
         # CSRF-Schutz
         assert c.post("/logout", data={"csrf": "falsch"}).status_code == 400

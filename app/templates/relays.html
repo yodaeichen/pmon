@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_m.html" import icon, csrf_field with context %}
+{% macro jobstatus(j) -%}
+{% set css = {"gesendet": "b-ok", "fehler": "p-sofort", "abgelaufen": "p-hoch", "wartend": "b-blue", "abgeholt": "b-blue"} %}
+<span class="badge {{ css.get(j.status, '') }}">{{ {"wartend": "wartet auf Relay", "abgeholt": "beim Relay"}.get(j.status, j.status) }}</span>
+{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ icon("plug") }} Relays</span>
+    <h1>Relays für Fernstart</h1>
+    <p>Ein pmon-relay je Standort weckt Rechner per Wake-on-LAN. Es verbindet sich nur nach außen, kann ausschließlich Magic Packets senden und führt nur von pmon signierte Aufträge aus.</p>
+  </div>
+</div>
+
+<div class="table-wrap"{% if jobs_running %} data-running{% endif %}><table>
+  <thead><tr><th>Relay</th><th>Kunde</th><th>Netze</th><th>Status</th><th class="hide-sm">Gerät</th><th>Bearbeiten</th></tr></thead>
+  <tbody>
+  {% for r in relays %}
+    <tr>
+      <td><b>{{ r.name }}</b>{% if not r.enabled %} <span class="badge p-sofort">gesperrt</span>{% endif %}
+        <div class="sub">ID {{ r.id }} · v{{ r.version or "?" }}</div></td>
+      <td>{{ r.tenant.name if r.tenant }}</td>
+      <td class="small">{% for n in networks(r) %}<div class="mono">{{ n.cidr }} <span class="muted">({{ n.iface }})</span></div>{% else %}<span class="muted">noch keine gemeldet</span>{% endfor %}</td>
+      <td class="nowrap">{% if is_online(r) %}<span class="badge b-ok"><span class="dot on"></span>verbunden</span>{% else %}<span class="badge p-hoch"><span class="dot off"></span>getrennt</span>{% endif %}
+        <div class="sub">{{ ago(r.last_seen) }}</div></td>
+      <td class="hide-sm small">{{ r.hostname }}<div class="sub">{{ r.remote_addr }}</div></td>
+      <td><details><summary>Bearbeiten</summary>
+        <form method="post" action="/relays/{{ r.id }}" style="margin-top:10px">{{ csrf_field() }}
+          <div class="field"><label>Name</label><input type="text" name="name" value="{{ r.name }}"></div>
+          <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if r.enabled }}> aktiv (abwählen = sofort sperren)</label>
+          <button class="btn btn-primary btn-sm" style="margin-top:8px">Speichern</button>
+        </form>
+        <form method="post" action="/relays/{{ r.id }}/loeschen" data-confirm="Relay „{{ r.name }}“ löschen? Sein Schlüssel wird sofort ungültig." style="margin-top:8px">{{ csrf_field() }}
+          <button class="btn btn-danger btn-sm">{{ icon("trash-2") }} Löschen</button></form>
+      </details></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">Noch kein Relay. Unten einen Einmalcode erzeugen und das Relay damit installieren.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+
+<div class="grid two section">
+  <div class="card">
+    <h3>{{ icon("plus") }} Neues Relay</h3>
+    <p class="small muted">Erzeugt einen Einmalcode (24 Stunden gültig). Mit ihm meldet sich das Relay einmalig an und erhält seinen eigenen Schlüssel.</p>
+    <form method="post" action="/relays/neu">{{ csrf_field() }}
+      <div class="field"><label>Name / Standort</label><input type="text" name="name" placeholder="z. B. Frisch – Werkstatt" required></div>
+      <div class="field"><label>Kunde</label><select name="tenant_id" required>
+        {% for t in tenants %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select>
+        <div class="hint">Ein Relay weckt nur Geräte dieses Kunden.</div></div>
+      <button class="btn btn-primary">Einmalcode erzeugen</button>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Offene Einmalcodes</h3>
+    {% for c in codes %}
+      <div class="btns" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--grey-lighter)">
+        <span><b>{{ c.name }}</b> <span class="small muted">· {{ c.tenant.name if c.tenant }} · gültig bis {{ fmt_dt(c.expires_at) }}</span></span>
+        <form method="post" action="/relays/codes/{{ c.id }}/loeschen" class="inline">{{ csrf_field() }}<button class="btn btn-outline btn-sm">Widerrufen</button></form>
+      </div>
+    {% else %}<p class="muted small">Keine offenen Codes.</p>{% endfor %}
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><h2>Weckprotokoll</h2><span class="muted small">letzte 50 Aufträge</span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Zeit</th><th>Gerät</th><th>Relay / Netz</th><th>Status</th><th class="hide-sm">Von</th></tr></thead>
+    <tbody>{% for j in jobs %}
+      <tr><td class="small nowrap">{{ fmt_dt(j.created_at) }}</td>
+        <td>{% if j.device %}<a href="/geraete/{{ j.device.id }}">{{ j.device.name }}</a>{% else %}<span class="muted">gelöscht</span>{% endif %}<div class="sub mono">{{ j.mac }}</div></td>
+        <td class="small">{{ j.relay.name if j.relay }}<div class="sub mono">{{ j.broadcast }}</div></td>
+        <td>{{ jobstatus(j) }}{% if j.message %}<div class="sub">{{ j.message }}</div>{% endif %}</td>
+        <td class="hide-sm small">{{ j.created_by }}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">Noch keine Weckaufträge.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

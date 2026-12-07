@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_m.html" import icon, prio, kev, cvss, epss, kind_icon with context %}
+{% from "_m.html" import icon, prio, kev, cvss, epss, kind_icon, csrf_field with context %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -17,6 +17,7 @@
       <dt>Version</dt><dd class="mono">{{ d.os_version or "–" }}</dd>
       {% if d.model %}<dt>Modell</dt><dd>{{ d.model }}</dd>{% endif %}
       {% if d.address %}<dt>Adresse</dt><dd class="mono">{{ d.address }}</dd>{% endif %}
+      {% if d.mac %}<dt>MAC</dt><dd class="mono">{{ d.mac }}{% if d.mac_manual %} <span class="badge">von Hand</span>{% endif %}</dd>{% endif %}
       {% if d.online is not none %}<dt>Status</dt><dd><span class="dot {{ 'on' if d.online else 'off' }}"></span>{{ "online" if d.online else "offline" }}</dd>{% endif %}
       <dt>Zuletzt gesehen</dt><dd>{{ fmt_dt(d.last_seen) }}</dd>
       <dt>Letzter Scan</dt><dd>{{ fmt_dt(d.last_scan) }}</dd>
@@ -31,6 +32,46 @@
     {% else %}<p>{{ icon("shield-check") }} Keine offenen Schwachstellen bekannt.</p>{% endif %}
   </div>
 </div>
+
+{% if user.can_manage %}
+<div class="card section"{% if jobs_running %} data-running{% endif %}>
+  <div class="section-title"><h3>{{ icon("activity") }} Fernstart (Wake-on-LAN)</h3><a href="/relays" class="small">Relays verwalten</a></div>
+  <div class="grid two">
+    <div>
+      {% if not d.mac %}<div class="callout small" style="margin-bottom:12px">Keine MAC-Adresse bekannt. Trage sie hier ein – Action1 und SSH-Quellen liefern sie normalerweise automatisch.</div>{% endif %}
+      <form method="post" action="/geraete/{{ d.id }}/mac" class="btns">{{ csrf_field() }}
+        <input type="text" name="mac" value="{{ d.mac }}" placeholder="AA:BB:CC:DD:EE:FF" style="max-width:240px" class="mono">
+        <button class="btn btn-outline btn-sm">MAC speichern</button>
+      </form>
+      <p class="small muted" style="margin-top:8px">Leer speichern = wieder automatisch übernehmen.</p>
+    </div>
+    <div>
+      {% if not cands %}
+        <p class="muted small">Für {{ d.tenant.name if d.tenant }} ist noch kein Relay eingerichtet. <a href="/relays">Relay anlegen</a></p>
+      {% else %}
+      <form method="post" action="/geraete/{{ d.id }}/einschalten" data-confirm="{{ d.name }} jetzt einschalten?">{{ csrf_field() }}
+        <div class="field"><label>Über Relay / Netz</label>
+          <select name="target">
+            {% if auto %}<option value="auto">Automatisch: {{ auto[0].name }} – {{ auto[1].cidr }}</option>{% endif %}
+            {% for r, n, match in cands %}<option value="{{ r.id }}|{{ n.broadcast }}">{{ r.name }} – {{ n.cidr }} ({{ n.iface }}){{ " · passt zur IP" if match }}{{ "" if is_online(r) else " · getrennt" }}</option>{% endfor %}
+          </select></div>
+        <button class="btn btn-primary" {{ 'disabled' if not d.mac }}>{{ icon("activity") }} Einschalten</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if jobs %}
+  <div class="table-wrap section"><table>
+    <thead><tr><th>Zeit</th><th>Relay / Netz</th><th>Status</th><th class="hide-sm">Von</th></tr></thead>
+    <tbody>{% for j in jobs %}
+      <tr><td class="small nowrap">{{ fmt_dt(j.created_at) }}</td><td class="small">{{ j.relay.name if j.relay }} <span class="mono muted">{{ j.broadcast }}</span></td>
+        <td><span class="badge {{ {'gesendet': 'b-ok', 'fehler': 'p-sofort', 'abgelaufen': 'p-hoch'}.get(j.status, 'b-blue') }}">{{ {"wartend": "wartet auf Relay", "abgeholt": "beim Relay"}.get(j.status, j.status) }}</span>
+          {% if j.message %}<div class="sub">{{ j.message }}</div>{% endif %}</td>
+        <td class="hide-sm small">{{ j.created_by }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endif %}
 
 <div class="section">
   <div class="section-title"><h2>Offene Schwachstellen</h2></div>
