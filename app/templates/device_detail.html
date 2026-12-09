@@ -73,6 +73,26 @@
 </div>
 {% endif %}
 
+{% if user.can_manage %}
+<div class="card section">
+  <div class="section-title"><h3>{{ icon("shield-alert") }} Interner Scanner</h3><a href="/scanner" class="small">Scanner</a></div>
+  <form method="post" action="/geraete/{{ d.id }}/fragil" class="btns" style="align-items:flex-end;flex-wrap:wrap">{{ csrf_field() }}
+    <label class="check"><input type="checkbox" name="fragile" {{ 'checked' if d.fragile }}> als fragil/kritisch markieren</label>
+    <input type="text" name="reason" value="{{ d.fragile_reason }}" placeholder="Grund (z. B. Alarmierung, OT)" style="max-width:280px">
+    <button class="btn btn-outline btn-sm">Speichern</button>
+  </form>
+  <p class="small muted" style="margin-top:6px">Fragile Geräte werden von aktiven Scans und vom Ausnutzen ausgenommen.</p>
+  {% if scan_f %}
+  <div class="table-wrap section"><table>
+    <thead><tr><th>Schwere</th><th>Port</th><th>Fund</th></tr></thead>
+    <tbody>{% for f in scan_f %}<tr>
+      <td><span class="badge {{ {'sofort':'p-sofort','hoch':'p-hoch','mittel':'p-mittel','niedrig':'p-niedrig'}.get(f.severity,'badge') }}">{{ f.severity }}</span></td>
+      <td class="mono small">{{ f.port or '–' }}</td><td>{{ f.title }}{% if f.detail %}<div class="sub">{{ f.detail[:160] }}</div>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="section">
   <div class="section-title"><h2>Offene Schwachstellen</h2></div>
   <div class="table-wrap"><table>

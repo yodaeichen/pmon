@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_m.html" import icon, csrf_field with context %}
+{% set sev = {"sofort": "p-sofort", "hoch": "p-hoch", "mittel": "p-mittel", "niedrig": "p-niedrig", "info": "badge"} %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ icon("shield-alert") }} Interner Scanner</span>
+    <h1>Netzwerk- und Dienste-Scan</h1>
+    <p>Eine pmon-probe je Standort prüft das Kundennetz von innen. Aktive Scans laufen nur mit hinterlegter Scan-Freigabe; als fragil markierte Geräte bleiben außen vor.</p>
+  </div>
+</div>
+
+<div class="table-wrap"{% if running %} data-running{% endif %}><table>
+  <thead><tr><th>Probe</th><th>Kunde</th><th>Netze</th><th>Kann</th><th>Status</th><th>Bearbeiten</th></tr></thead>
+  <tbody>
+  {% for p in probes %}
+    <tr>
+      <td><b>{{ p.name }}</b>{% if not p.enabled %} <span class="badge p-sofort">gesperrt</span>{% endif %}<div class="sub">ID {{ p.id }} · v{{ p.version or "?" }}</div></td>
+      <td>{{ p.tenant.name if p.tenant }}</td>
+      <td class="small">{% for n in networks(p) %}<div class="mono">{{ n.cidr }}</div>{% else %}<span class="muted">–</span>{% endfor %}</td>
+      <td class="small">{{ caps(p)|join(", ") or "–" }}</td>
+      <td class="nowrap">{% if is_online(p) %}<span class="badge b-ok"><span class="dot on"></span>verbunden</span>{% else %}<span class="badge p-hoch"><span class="dot off"></span>getrennt</span>{% endif %}<div class="sub">{{ ago(p.last_seen) }}</div></td>
+      <td><details><summary>Bearbeiten</summary>
+        <form method="post" action="/scanner/probes/{{ p.id }}" style="margin-top:10px">{{ csrf_field() }}
+          <div class="field"><label>Name</label><input type="text" name="name" value="{{ p.name }}"></div>
+          <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if p.enabled }}> aktiv</label>
+          <button class="btn btn-primary btn-sm" style="margin-top:8px">Speichern</button></form>
+        <form method="post" action="/scanner/probes/{{ p.id }}/loeschen" data-confirm="Probe „{{ p.name }}“ löschen?" style="margin-top:8px">{{ csrf_field() }}
+          <button class="btn btn-danger btn-sm">{{ icon("trash-2") }} Löschen</button></form>
+      </details></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">Noch keine Probe. Unten einen Einmalcode erzeugen und die Probe damit installieren.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+
+<div class="grid two section">
+  <div class="card">
+    <h3>{{ icon("plus") }} Neue Probe</h3>
+    <form method="post" action="/scanner/probes/neu">{{ csrf_field() }}
+      <div class="field"><label>Name / Standort</label><input type="text" name="name" placeholder="z. B. Frisch – Serverraum" required></div>
+      <div class="field"><label>Kunde</label><select name="tenant_id" required>
+        {% for t in tenants %}<option value="{{ t.id }}">{{ t.name }}{{ "" if t.scan_consent_at else "  (keine Scan-Freigabe!)" }}</option>{% endfor %}</select></div>
+      <button class="btn btn-primary">Einmalcode erzeugen</button>
+    </form>
+    {% if codes %}<div class="section"><h4>Offene Einmalcodes</h4>
+      {% for c in codes %}<div class="btns" style="justify-content:space-between;padding:4px 0">
+        <span class="small"><b>{{ c.name }}</b> · {{ c.tenant.name if c.tenant }} · bis {{ fmt_dt(c.expires_at) }}</span>
+        <form method="post" action="/scanner/probes/codes/{{ c.id }}/loeschen" class="inline">{{ csrf_field() }}<button class="btn btn-outline btn-sm">Widerrufen</button></form></div>{% endfor %}</div>{% endif %}
+  </div>
+  <div class="card">
+    <h3>{{ icon("activity") }} Scan starten</h3>
+    {% if not probes %}<p class="muted">Erst eine Probe installieren.</p>{% else %}
+    <form method="post" action="/scanner/scan">{{ csrf_field() }}
+      <div class="field"><label>Probe</label><select name="pid" required>
+        {% for p in probes if p.enabled %}<option value="{{ p.id }}">{{ p.name }} ({{ p.tenant.name if p.tenant }})</option>{% endfor %}</select></div>
+      <div class="field"><label>Art</label><select name="kind">
+        {% for k, lbl in kinds.items() %}
+          {% if k in ("greenbone", "exploit") and k not in pro.features %}<option value="{{ k }}" disabled>{{ lbl }} 🔒 Pro</option>
+          {% else %}<option value="{{ k }}">{{ lbl }}</option>{% endif %}
+        {% endfor %}</select>
+        <div class="hint">Greenbone und Ausnutzen stehen erst zur Verfügung, wenn die Probe das kann; Ausnutzen zusätzlich nur bei entsprechender Exploit-Stufe des Kunden.
+        {% if not pro.active %}<br><b>Mit 🔒 markierte Module sind Pro</b> – unter <a href="/einstellungen">Einstellungen → Pro</a> mit einem Sponsor-Token freischalten.{% endif %}</div></div>
+      <div class="field"><label>Ziel (CIDR, Bereich oder Host)</label><input type="text" name="target" placeholder="z. B. 10.0.0.0/24" required></div>
+      <div class="field"><label>Zeitpunkt (optional)</label><input type="datetime-local" name="schedule"><div class="hint">leer = sofort</div></div>
+      <button class="btn btn-primary">Scan übergeben</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><h2>Funde</h2>
+    <form class="filters" method="get" style="margin:0"><select name="kunde">
+      <option value="">Alle Kunden</option>{% for t in tenants %}<option value="{{ t.id }}" {{ 'selected' if f_kunde == t.id }}>{{ t.name }}</option>{% endfor %}</select></form></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Schwere</th><th>Host</th><th>Fund</th><th>Kunde</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for f in findings %}
+      <tr>
+        <td><span class="badge {{ sev.get(f.severity, 'badge') }}">{{ f.severity }}</span></td>
+        <td class="mono nowrap">{{ f.host }}{% if f.port %}:{{ f.port }}{% endif %}
+          {% if f.device %}<div class="sub"><a href="/geraete/{{ f.device.id }}">{{ f.device.name }}</a></div>{% endif %}</td>
+        <td>{{ f.title }}{% if f.cve_id %} <a href="/schwachstellen/{{ f.cve_id }}" class="badge b-blue">{{ f.cve_id }}</a>{% endif %}
+          {% if f.detail %}<div class="sub">{{ f.detail[:180] }}</div>{% endif %}</td>
+        <td class="small">{{ tenant_names.get(f.tenant_id, "") }}</td>
+        <td><form method="post" action="/scanner/funde/{{ f.id }}/status" class="inline">{{ csrf_field() }}
+          <input type="hidden" name="status" value="accepted"><button class="btn btn-outline btn-sm" title="Als bekannt/akzeptiert ablegen">ok</button></form></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">{{ icon("shield-check") }} Keine offenen Funde.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if findings_total > findings|length %}<p class="muted small">{{ findings|length }} von {{ findings_total }} angezeigt.</p>{% endif %}
+</div>
+
+<div class="section">
+  <div class="section-title"><h3>Letzte Scans</h3></div>
+  <div class="table-wrap"{% if running %} data-running{% endif %}><table>
+    <thead><tr><th>Zeit</th><th>Art</th><th>Ziel</th><th>Probe</th><th>Status</th></tr></thead>
+    <tbody>{% for j in jobs %}
+      <tr><td class="small nowrap">{{ fmt_dt(j.created_at) }}</td><td>{{ kinds.get(j.kind, j.kind) }}</td>
+        <td class="mono small">{{ j.target[:40] }}</td><td class="small">{{ j.probe.name if j.probe }}</td>
+        <td><span class="badge {{ 'b-ok' if j.status == 'fertig' else 'p-sofort' if j.status in ('fehler','abgebrochen') else 'b-blue' }}">{{ j.status }}</span>{% if j.message %}<div class="sub">{{ j.message[:120] }}</div>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">Noch keine Scans.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

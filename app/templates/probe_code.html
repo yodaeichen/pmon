@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_m.html" import icon with context %}
+{% macro box(t) %}<pre class="mono" style="white-space:pre-wrap;background:var(--bg-alt);padding:14px;border-radius:var(--radius)">{{ t }}</pre>{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ icon("key-round") }} Neue Probe</span>
+    <h1>{{ name }}</h1>
+    <p>Kunde: {{ tenant.name if tenant }}. Code nur jetzt sichtbar, 24 Stunden gültig, einmal verwendbar.</p>
+  </div>
+</div>
+<div class="card">
+  {% if tenant and not tenant.scan_consent_at %}
+  <div class="callout red" style="margin-bottom:16px">Für diesen Kunden ist noch <b>keine Scan-Freigabe</b> hinterlegt. Trage sie unter „Kunden“ ein – sonst lehnt pmon jeden aktiven Scan ab.</div>
+  {% endif %}
+  <h3>Einmalcode</h3>
+  <p style="font-size:1.8rem;letter-spacing:.12em" class="mono"><b>{{ code }}</b></p>
+
+  <h3 class="section">Proxmox: eigener Container (empfohlen, inkl. Greenbone-Vorbereitung)</h3>
+  <p class="small muted">Auf dem Proxmox-Host als root. Greenbone und Metasploit sind schwer – der Installer legt den Container groß genug an:</p>
+  {{ box("PMON_URL=" ~ relay_url ~ " CODE=" ~ code ~ ' bash -c "$(curl -fsSL ' ~ raw ~ '/probe/proxmox-install.sh)"') }}
+
+  <h3 class="section">Raspberry Pi / vorhandenes Linux (schonende Scanner)</h3>
+  <p class="small muted">Für die leichten Scanner (Geräte, Ports, TLS, Web). Greenbone/Exploit kommen über den Proxmox-Installer oder manuell dazu:</p>
+  {{ box("curl -fsSL " ~ raw ~ "/probe/install.sh | PMON_URL=" ~ relay_url ~ " CODE=" ~ code ~ " bash") }}
+
+  <div class="callout small section">Die Probe nutzt dieselbe ausgehende Verbindung wie das Relay (keine Portfreigabe nötig) und meldet selbst, welche Scanner sie kann. Deinstallieren später über „Bearbeiten → Löschen“ und das Gerät entfernen.</div>
+  <a class="btn btn-primary section" href="/scanner">Zur Übersicht</a>
+</div>
+{% endblock %}

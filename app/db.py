@@ -60,8 +60,11 @@ def init_db() -> None:
 
 # Spalten, die nach Version 1.0 dazugekommen sind (create_all ergänzt keine Spalten)
 _NEW_COLUMNS = {
-    "devices": {"mac": "VARCHAR(40) DEFAULT ''", "mac_manual": "BOOLEAN DEFAULT 0"},
+    "devices": {"mac": "VARCHAR(40) DEFAULT ''", "mac_manual": "BOOLEAN DEFAULT 0",
+                "fragile": "BOOLEAN DEFAULT 0", "fragile_reason": "VARCHAR(200) DEFAULT ''"},
     "relays": {"install_json": "TEXT DEFAULT '{}'"},
+    "tenants": {"scan_consent_at": "DATETIME", "scan_consent_by": "VARCHAR(160) DEFAULT ''",
+                "scan_window": "VARCHAR(40) DEFAULT ''", "exploit_posture": "VARCHAR(10) DEFAULT 'safe'"},
 }
 
 

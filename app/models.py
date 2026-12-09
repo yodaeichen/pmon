@@ -66,6 +66,11 @@ class Tenant(Base):
     note = Column(Text, default="")
     action1_org_id = Column(String(80), index=True)
     created_at = Column(DateTime, default=utcnow)
+    # Scan-Freigabe des Kunden – ohne sie startet kein aktiver Scan und kein Exploit
+    scan_consent_at = Column(DateTime)
+    scan_consent_by = Column(String(160), default="")
+    scan_window = Column(String(40), default="")          # z. B. "02:00-05:00" (leer = jederzeit)
+    exploit_posture = Column(String(10), default="safe")   # safe | manual | auto
     devices = relationship("Device", back_populates="tenant", cascade="all, delete-orphan")
 
 
@@ -101,6 +106,8 @@ class Device(Base):
     address = Column(String(200), default="")
     mac = Column(String(40), default="")
     mac_manual = Column(Boolean, default=False)  # von Hand gepflegt → Scans überschreiben nicht
+    fragile = Column(Boolean, default=False)     # kein aktiver Scan/Exploit (OT, Drucker, TK, Feuerwehr …)
+    fragile_reason = Column(String(200), default="")
     online = Column(Boolean)
     last_seen = Column(DateTime)
     last_scan = Column(DateTime)
@@ -249,3 +256,109 @@ class WakeJob(Base):
     done_at = Column(DateTime)
     relay = relationship("Relay")
     device = relationship("Device")
+
+
+# ------------------------------------------------------------ Interner Scanner (pmon-probe)
+PROBE_CAPS = ("discovery", "ports", "tls", "web", "greenbone", "exploit")
+
+
+class Probe(Base):
+    """pmon-probe an einem Standort – interner Schwachstellen-Scanner."""
+
+    __tablename__ = "probes"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(160), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"))
+    token_hash = Column(String(64), default="")
+    enabled = Column(Boolean, default=True)
+    hostname = Column(String(200), default="")
+    version = Column(String(40), default="")
+    networks_json = Column(Text, default="[]")
+    caps_json = Column(Text, default="[]")       # welche Scanner das Gerät kann
+    install_json = Column(Text, default="{}")
+    remote_addr = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    enrolled_at = Column(DateTime)
+    last_seen = Column(DateTime)
+    tenant = relationship("Tenant")
+
+
+class ProbeCode(Base):
+    __tablename__ = "probe_codes"
+    id = Column(Integer, primary_key=True)
+    code_hash = Column(String(64), unique=True, nullable=False)
+    name = Column(String(160), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"))
+    created_by = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime)
+    probe_id = Column(Integer, ForeignKey("probes.id", ondelete="SET NULL"))
+    tenant = relationship("Tenant")
+
+
+class ScanJob(Base):
+    __tablename__ = "scan_jobs"
+    id = Column(Integer, primary_key=True)
+    probe_id = Column(Integer, ForeignKey("probes.id", ondelete="CASCADE"), index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    kind = Column(String(16), nullable=False)          # discovery|ports|tls|web|greenbone|exploit
+    target = Column(Text, default="")                   # CIDR/Host/Bereich
+    params_json = Column(Text, default="{}")
+    posture = Column(String(10), default="")            # bei Exploit: safe|manual|auto (Schnappschuss)
+    status = Column(String(12), default="geplant", index=True)  # geplant|wartend|laeuft|fertig|fehler|abgebrochen
+    message = Column(Text, default="")
+    summary_json = Column(Text, default="{}")
+    created_by = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)
+    scheduled_for = Column(DateTime)
+    delivered_at = Column(DateTime)
+    done_at = Column(DateTime)
+    probe = relationship("Probe")
+    tenant = relationship("Tenant")
+
+
+class ScanFinding(Base):
+    __tablename__ = "scan_findings"
+    __table_args__ = (UniqueConstraint("tenant_id", "host", "port", "category", "title"),)
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    probe_id = Column(Integer, ForeignKey("probes.id", ondelete="SET NULL"))
+    job_id = Column(Integer, ForeignKey("scan_jobs.id", ondelete="SET NULL"))
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"))
+    host = Column(String(60), index=True)
+    port = Column(Integer, default=0)
+    proto = Column(String(8), default="tcp")
+    service = Column(String(80), default="")
+    product = Column(String(200), default="")
+    version = Column(String(120), default="")
+    cve_id = Column(String(40), ForeignKey("cves.id"))
+    category = Column(String(24), default="")   # new-host|open-service|weak-tls|cert|web|cve|exploit
+    severity = Column(String(10), default="")   # sofort|hoch|mittel|niedrig|info
+    title = Column(String(300), default="")
+    detail = Column(Text, default="")
+    status = Column(String(12), default="open", index=True)  # open|resolved|accepted
+    note = Column(Text, default="")
+    first_seen = Column(DateTime, default=utcnow)
+    last_seen = Column(DateTime, default=utcnow)
+    resolved_at = Column(DateTime)
+    tenant = relationship("Tenant")
+    device = relationship("Device")
+    cve = relationship("Cve", lazy="joined")
+
+
+class ExploitRun(Base):
+    """Nachweis jedes Ausnutzungs-Versuchs (Audit)."""
+
+    __tablename__ = "exploit_runs"
+    id = Column(Integer, primary_key=True)
+    job_id = Column(Integer, ForeignKey("scan_jobs.id", ondelete="SET NULL"), index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    host = Column(String(60), default="")
+    port = Column(Integer, default=0)
+    module = Column(String(200), default="")
+    posture = Column(String(10), default="")
+    result = Column(String(16), default="")     # nicht-anfaellig|bestaetigt|fehler|uebersprungen
+    detail = Column(Text, default="")
+    created_by = Column(String(80), default="")
+    created_at = Column(DateTime, default=utcnow)

@@ -54,6 +54,7 @@ def ago(value):
     return f"vor {s // 86400} Tg."
 
 
+templates.env.filters["todt"] = lambda ts: datetime.fromtimestamp(ts, ZoneInfo("UTC")).replace(tzinfo=None)
 templates.env.filters["lookup"] = lambda ids, m: sorted(m.get(i, "") for i in ids)
 templates.env.globals.update(
     version=__version__, PRIORITIES=PRIORITIES, priority=priority, severity_de=severity_de,
@@ -109,7 +110,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, session_co
                    max_age=12 * 3600, same_site="lax", https_only=False)
 
 
-_relay_host_cache = {"host": None, "at": 0.0}
+_relay_host_cache = {"host": None, "at": None}
 
 
 def relay_host() -> str:
@@ -117,7 +118,7 @@ def relay_host() -> str:
     import time
     from urllib.parse import urlparse
 
-    if time.monotonic() - _relay_host_cache["at"] > 60:
+    if _relay_host_cache["at"] is None or time.monotonic() - _relay_host_cache["at"] > 60:
         from . import settings_store
 
         db = SessionLocal()
@@ -135,6 +136,7 @@ async def security_headers(request: Request, call_next):
     # Über die öffentliche Relay-Adresse ist nur die Relay-Schnittstelle erreichbar
     host = (request.headers.get("host") or "").split(":")[0].lower()
     if host and host == relay_host() and not (request.url.path.startswith("/relay/api/")
+                                              or request.url.path.startswith("/probe/api/")
                                               or request.url.path == "/healthz"):
         return HTMLResponse("Nicht gefunden", status_code=404)
     response = await call_next(request)
@@ -159,9 +161,10 @@ async def security_headers(request: Request, call_next):
 
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
-from . import relay_api, web  # noqa: E402
+from . import probe_api, relay_api, web  # noqa: E402
 
 app.include_router(relay_api.router)
+app.include_router(probe_api.router)
 app.include_router(web.router)
 
 

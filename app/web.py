@@ -10,12 +10,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from . import notify, scanner, settings_store
+from . import license as lic
+from . import probe as pb
 from . import relay as rl
 from .collectors import action1
 from .collectors.base import CollectorError
 from .db import get_db
 from .collectors.base import norm_mac
-from .models import ROLES, Cve, Device, Finding, Relay, RelayCode, ScanRun, Software, Source, Tenant, User, WakeJob, utcnow
+from .models import (ROLES, Cve, Device, ExploitRun, Finding, Probe, ProbeCode, Relay, RelayCode, ScanFinding,
+                     ScanJob, ScanRun, Software, Source, Tenant, User, WakeJob, utcnow)
 from .remediation import steps as remediation_steps
 from .remediation import vendor_link
 from .risk import PRIORITIES, priority, sort_key
@@ -369,7 +372,13 @@ def device_detail(request: Request, did: int, sw: str = "", user: User = Depends
     jobs = db.query(WakeJob).filter(WakeJob.device_id == d.id).order_by(WakeJob.id.desc()).limit(5).all()
     cands = rl.candidates(db, d) if user.can_manage else []
     auto = rl.auto_target(db, d) if user.can_manage else None
+    scan_f = []
+    if user.can_manage:
+        q = db.query(ScanFinding).filter(ScanFinding.status == "open", ScanFinding.tenant_id == d.tenant_id)
+        q = q.filter((ScanFinding.device_id == d.id) | ((ScanFinding.host == d.address) & (d.address != "")))
+        scan_f = sorted(q.all(), key=lambda f: pb.SEVERITY_RANK.get(f.severity, 9))[:50]
     return render(request, "device_detail.html", {
+        "scan_f": scan_f,
         "user": user, "title": d.name, "d": d, "open": open_f, "other": other[:100],
         "software": software, "sw": sw, "kinds": KIND_LABELS, "vendor": vendor_link(d),
         "sw_total": db.query(Software).filter(Software.device_id == d.id).count(),
@@ -524,6 +533,17 @@ async def tenant_save(request: Request, tid: int | None = Form(None), name: str 
     if t is None:
         raise HTTPException(404)
     t.name, t.note, t.action1_org_id = name.strip()[:160], note.strip(), action1_org_id.strip() or None
+    form = await request.form()
+    consent = form.get("scan_consent") == "on"
+    if consent and not t.scan_consent_at:
+        t.scan_consent_at, t.scan_consent_by = utcnow(), user.username[:160]
+    elif not consent:
+        t.scan_consent_at, t.scan_consent_by = None, ""
+    win = (form.get("scan_window") or "").strip()
+    t.scan_window = win if pb._parse_window(win) or not win else t.scan_window
+    posture = form.get("exploit_posture")
+    if posture in pb.POSTURES:
+        t.exploit_posture = posture
     db.add(t)
     db.commit()
     flash(request, f"Kunde „{t.name}“ gespeichert.")
@@ -738,12 +758,143 @@ def runs_page(request: Request, user: User = Depends(require_manager), db: Sessi
 
 
 # ----------------------------------------------------------- Einstellungen
+# ----------------------------------------------------------- Interner Scanner
+@router.get("/scanner", response_class=HTMLResponse)
+def scanner_page(request: Request, kunde: int | None = None, user: User = Depends(require_manager),
+                 db: Session = Depends(get_db)):
+    tenants = visible_tenants(db, user)
+    tids = [t.id for t in tenants]
+    probes = [p for p in db.query(Probe).order_by(Probe.name).all() if p.tenant_id in tids]
+    codes = [c for c in db.query(ProbeCode).filter(ProbeCode.used_at.is_(None), ProbeCode.expires_at > utcnow())
+             .order_by(ProbeCode.created_at.desc()).all() if c.tenant_id in tids]
+    fq = db.query(ScanFinding).filter(ScanFinding.status == "open", ScanFinding.tenant_id.in_(tids or [-1]))
+    if kunde:
+        fq = fq.filter(ScanFinding.tenant_id == kunde)
+    findings = sorted(fq.all(), key=lambda f: pb.SEVERITY_RANK.get(f.severity, 9))
+    jobs = [j for j in db.query(ScanJob).order_by(ScanJob.id.desc()).limit(60).all() if j.tenant_id in tids][:30]
+    return render(request, "scanner.html", {
+        "user": user, "title": "Interner Scanner", "probes": probes, "codes": codes,
+        "findings": findings[:500], "findings_total": len(findings), "jobs": jobs, "tenants": tenants,
+        "networks": pb.networks, "is_online": pb.is_online, "caps": pb.caps, "postures": pb.POSTURES,
+        "kinds": {"discovery": "Geräte finden", "ports": "Ports & Dienste", "tls": "TLS/Zertifikate",
+                  "web": "Web (nuclei)", "greenbone": "Greenbone (Tiefenscan)", "exploit": "Ausnutzen"},
+        "running": any(j.status in ("geplant", "wartend", "laeuft") for j in jobs), "f_kunde": kunde,
+        "tenant_names": {t.id: t.name for t in tenants},
+        "pro": lic.status(settings_store.get(db, "pro_token")),
+    })
+
+
+@router.post("/scanner/probes/neu", response_class=HTMLResponse)
+async def probe_new(request: Request, name: str = Form(...), tenant_id: int = Form(...),
+                    user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    if tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(403)
+    code = pb.new_code(db, name, tenant_id, user.username)
+    from .config import settings as cfg
+
+    return render(request, "probe_code.html", {
+        "user": user, "title": "Neue Probe", "code": code, "name": name,
+        "relay_url": settings_store.get(db, "relay_url") or "", "tenant": db.get(Tenant, tenant_id),
+        "raw": f"https://raw.githubusercontent.com/{cfg.repo}/main"})
+
+
+@router.post("/scanner/probes/{pid}")
+async def probe_save(request: Request, pid: int, name: str = Form(...), enabled: str = Form(""),
+                     user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    p = db.get(Probe, pid)
+    if not p or p.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    p.name, p.enabled = name.strip()[:160] or p.name, enabled == "on"
+    db.commit()
+    flash(request, f"Probe „{p.name}“ gespeichert" + ("." if p.enabled else " und gesperrt."))
+    return back("/scanner")
+
+
+@router.post("/scanner/probes/{pid}/loeschen")
+async def probe_delete(request: Request, pid: int, user: User = Depends(require_manager),
+                       db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    p = db.get(Probe, pid)
+    if p and p.tenant_id in {t.id for t in visible_tenants(db, user)}:
+        db.query(ScanJob).filter(ScanJob.probe_id == p.id).delete()
+        db.query(ProbeCode).filter(ProbeCode.probe_id == p.id).update({ProbeCode.probe_id: None})
+        db.delete(p)
+        db.commit()
+        flash(request, "Probe gelöscht – ihr Schlüssel ist ab sofort ungültig.")
+    return back("/scanner")
+
+
+@router.post("/scanner/probes/codes/{cid}/loeschen")
+async def probe_code_delete(request: Request, cid: int, user: User = Depends(require_manager),
+                            db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    c = db.get(ProbeCode, cid)
+    if c and c.tenant_id in {t.id for t in visible_tenants(db, user)}:
+        db.delete(c)
+        db.commit()
+        flash(request, "Einmalcode widerrufen.")
+    return back("/scanner")
+
+
+@router.post("/scanner/scan")
+async def scan_start(request: Request, pid: int = Form(...), kind: str = Form(...), target: str = Form(...),
+                     schedule: str = Form(""), user: User = Depends(require_manager),
+                     db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    p = db.get(Probe, pid)
+    if not p or p.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    sched = None
+    if schedule.strip():
+        try:
+            from datetime import datetime as _dt
+
+            local = _dt.fromisoformat(schedule.strip())
+            sched = local.astimezone(__import__("datetime").timezone.utc).replace(tzinfo=None)                 if local.tzinfo else local
+        except ValueError:
+            flash(request, "Zeitpunkt nicht lesbar.", "err")
+            return back("/scanner")
+    licensed = set(lic.status(settings_store.get(db, "pro_token"))["features"])
+    try:
+        job = pb.create_scan_job(db, p, kind, target, user.username, scheduled_for=sched, licensed=licensed)
+        when = f" (geplant für {fmt_dt(job.scheduled_for)})" if job.scheduled_for else ""
+        flash(request, f"Scan „{kind}“ auf {job.target} an „{p.name}“ übergeben{when}.")
+    except pb.ProbeError as exc:
+        flash(request, str(exc), "err")
+    return back("/scanner")
+
+
+@router.post("/scanner/funde/{fid}/status")
+async def scan_finding_status(request: Request, fid: int, status: str = Form(...), note: str = Form(""),
+                              user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    f = db.get(ScanFinding, fid)
+    if not f or f.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    if status in ("open", "accepted"):
+        f.status, f.note = status, note.strip()[:1000]
+        db.commit()
+    return back(request.headers.get("referer") or "/scanner")
+
+
+@router.post("/geraete/{did}/fragil")
+async def device_fragile(request: Request, did: int, fragile: str = Form(""), reason: str = Form(""),
+                         user: User = Depends(require_manager), db: Session = Depends(get_db), _=Depends(csrf_ok)):
+    d = db.get(Device, did)
+    if not d or d.tenant_id not in {t.id for t in visible_tenants(db, user)}:
+        raise HTTPException(404)
+    d.fragile = fragile == "on"
+    d.fragile_reason = reason.strip()[:200] if d.fragile else ""
+    db.commit()
+    flash(request, "Gerät als fragil markiert – kein aktiver Scan/Exploit mehr." if d.fragile
+          else "Markierung entfernt.")
+    return back(f"/geraete/{did}")
+
+
 @router.get("/einstellungen", response_class=HTMLResponse)
 def settings_page(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     return render(request, "settings.html", {"user": user, "title": "Einstellungen",
                                              "s": settings_store.get_all(db),
                                              "sec": set(settings_store.get_secrets(db).keys()),
-                                             "prios": PRIORITIES})
+                                             "prios": PRIORITIES,
+                                             "pro": lic.status(settings_store.get(db, "pro_token")),
+                                             "pro_features": lic.PRO_FEATURES})
 
 
 @router.post("/einstellungen")
@@ -763,6 +914,8 @@ async def settings_save(request: Request, user: User = Depends(require_admin), d
         "stale_days": max(1, int(form.get("stale_days") or 7)),
         "action1_console_url": form.get("action1_console_url", "").strip().rstrip("/"),
         "relay_url": form.get("relay_url", "").strip().rstrip("/"),
+        "pro_token": form.get("pro_token", "").strip(),
+        "pro_activate_url": form.get("pro_activate_url", "").strip().rstrip("/"),
     }
     settings_store.set_many(db, vals)
     settings_store.set_secrets(db, {k: form.get(k, "").strip() for k in settings_store.SECRET_KEYS})

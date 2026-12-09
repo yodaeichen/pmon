@@ -13,4 +13,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements.txt
       - run: python tests/smoke_test.py
-      - run: bash -n proxmox/install.sh && bash -n scripts/setup.sh && bash -n scripts/npm-proxy.sh && bash -n relay/install.sh && bash -n relay/proxmox-install.sh && bash -n relay/uninstall.sh && python -m py_compile relay/pmon-relay.py
+      - run: bash -n proxmox/install.sh && bash -n scripts/setup.sh && bash -n scripts/npm-proxy.sh && bash -n relay/install.sh && bash -n relay/proxmox-install.sh && bash -n relay/uninstall.sh && bash -n probe/install.sh && bash -n probe/proxmox-install.sh && python -m py_compile probe/pmon-probe.py && python -m py_compile relay/pmon-relay.py && python -m py_compile app/license.py tools/pmon_license.py license-server/app.py

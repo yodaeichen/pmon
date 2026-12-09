@@ -22,6 +22,13 @@
             <div class="field"><label>Name</label><input type="text" name="name" value="{{ t.name }}" required></div>
             <div class="field"><label>Notiz</label><input type="text" name="note" value="{{ t.note }}"></div>
             <div class="field"><label>Action1-Organisations-ID</label><input type="text" name="action1_org_id" value="{{ t.action1_org_id or '' }}"></div>
+            <div class="field"><label class="check"><input type="checkbox" name="scan_consent" {{ 'checked' if t.scan_consent_at }}> Scan-Freigabe erteilt</label>
+              {% if t.scan_consent_at %}<div class="hint">seit {{ fmt_dt(t.scan_consent_at) }} durch {{ t.scan_consent_by }}</div>{% else %}<div class="hint">Ohne Haken lehnt der interne Scanner jeden aktiven Scan ab.</div>{% endif %}</div>
+            <div class="field"><label>Scan-Zeitfenster (optional)</label><input type="text" name="scan_window" value="{{ t.scan_window or '' }}" placeholder="z. B. 02:00-05:00"></div>
+            <div class="field"><label>Exploit-Stufe</label><select name="exploit_posture">
+              <option value="safe" {{ 'selected' if t.exploit_posture == 'safe' }}>Nur sichere Prüfung (nie ausnutzen)</option>
+              <option value="manual" {{ 'selected' if t.exploit_posture == 'manual' }}>Ausnutzen nur auf Knopfdruck</option>
+              <option value="auto" {{ 'selected' if t.exploit_posture == 'auto' }}>Ausnutzen auch zeitgesteuert</option></select></div>
             <button class="btn btn-primary btn-sm">Speichern</button>
           </form>
           {% if user.is_admin %}

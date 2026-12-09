@@ -15,6 +15,20 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="pmon-test-")
 os.environ["SCHEDULER"] = "false"
 os.environ["ADMIN_PASSWORD"] = "Test-Passwort-123"
 
+# Pro-Lizenz: Testschlüsselpaar erzeugen, öffentlichen Schlüssel setzen
+import base64 as _b64, json as _json, time as _time
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as _K
+_PRIV = _K.generate()
+os.environ["PMON_LICENSE_PUBKEY"] = _b64.b64encode(_PRIV.public_key().public_bytes_raw()).decode()
+
+def _sign_token(features, days=30, sub="octocat", tier="$15"):
+    now = int(_time.time())
+    payload = {"v": 1, "sub": sub, "tier": tier, "features": list(features), "iat": now,
+               "exp": now + days * 86400}
+    pb = _b64.urlsafe_b64encode(_json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()).rstrip(b"=").decode()
+    sig = _b64.urlsafe_b64encode(_PRIV.sign(pb.encode())).rstrip(b"=").decode()
+    return f"{pb}.{sig}"
+
 import httpx  # noqa: E402
 
 # ------------------------------------------------------------ Simulierte APIs
@@ -422,6 +436,128 @@ def main():
         r = c.post(f"/funde/{fid}/status", data={"status": "accepted", "note": "Gerät ausgemustert", "csrf": tok})
         assert "akzeptiert" in r.text.lower()
 
+        # ---------------- Interner Scanner (pmon-probe)
+        import importlib.util as _ilu
+        pspec = _ilu.spec_from_file_location("pmon_probe", ROOT / "probe" / "pmon-probe.py")
+        pmod = _ilu.module_from_spec(pspec); pspec.loader.exec_module(pmod)
+
+        r = c.get("/scanner"); assert r.status_code == 200 and "Interner Scanner" in r.text
+        # Probe anlegen + anmelden (mit Fähigkeiten inkl. exploit zum Test des Gatings)
+        r = c.post("/scanner/probes/neu", data={"name": "Eichen Serverraum", "tenant_id": str(eichen.id), "csrf": tok})
+        pcode = re.search(r"<b>([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})</b>", r.text).group(1)
+        assert "probe/proxmox-install.sh" in r.text and "keine Scan-Freigabe" in r.text  # Warnung, da noch keine Freigabe
+        pnets = [{"iface": "eth0", "cidr": "10.0.0.0/24", "address": "10.0.0.9"}]
+        r = c.post("/probe/api/v1/enroll", json={"code": pcode, "hostname": "probe-eichen", "version": "1.0.0",
+                                                 "networks": pnets, "caps": ["discovery", "ports", "tls", "exploit"]})
+        assert r.status_code == 200, r.text
+        pcred = r.json(); phdr = {"Authorization": "Bearer " + pcred["token"], "X-Probe-Id": str(pcred["probe_id"])}
+        assert c.post("/probe/api/v1/enroll", json={"code": pcode, "networks": pnets}).status_code == 403  # verbraucht
+
+        # Ohne Scan-Freigabe: aktiver Scan wird abgelehnt
+        r = c.post("/scanner/scan", data={"pid": str(pcred["probe_id"]), "kind": "discovery",
+                                          "target": "10.0.0.0/24", "csrf": tok})
+        assert "Scan-Freigabe" in r.text, r.text[r.text.find("flash"):][:200]
+        # Freigabe erteilen + Exploit-Stufe setzen
+        r = c.post("/kunden", data={"tid": str(eichen.id), "name": "LG Eichen", "scan_consent": "on",
+                                    "scan_window": "", "exploit_posture": "manual", "csrf": tok})
+        assert "gespeichert" in r.text
+        # Jetzt klappt der Discovery-Scan
+        r = c.post("/scanner/scan", data={"pid": str(pcred["probe_id"]), "kind": "ports",
+                                          "target": "10.0.0.0/24", "csrf": tok})
+        assert "übergeben" in r.text
+        # pve-eichen (10.0.0.2) als fragil markieren → aus aktivem Scan ausgeschlossen
+        r = c.post(f"/geraete/{pve_id}/fragil", data={"fragile": "on", "reason": "Alarmierung", "csrf": tok})
+        assert "fragil" in r.text
+        # Exploit-Gating: Stufe manual → sofort erlaubt, geplant verboten; gegen fragiles Gerät verboten
+        db = SessionLocal(); probe = db.get(__import__("app.models", fromlist=["Probe"]).Probe, pcred["probe_id"])
+        from app import probe as pbmod
+        from app.models import Tenant as _T
+        t = db.get(_T, eichen.id)
+        try:
+            pbmod.create_scan_job(db, probe, "exploit", "10.0.0.50", "admin", licensed={"exploit"}); okmanual = True
+        except pbmod.ProbeError: okmanual = False
+        assert okmanual, "Exploit auf Knopfdruck muss bei Stufe manual gehen"
+        import datetime as _dt
+        try:
+            pbmod.create_scan_job(db, probe, "exploit", "10.0.0.50", "admin", licensed={"exploit"},
+                                  scheduled_for=_dt.datetime(2099, 1, 1)); sched_ok = True
+        except pbmod.ProbeError: sched_ok = False
+        assert not sched_ok, "Geplanter Exploit darf bei manual NICHT gehen"
+        try:
+            pbmod.create_scan_job(db, probe, "exploit", "10.0.0.2", "admin", licensed={"exploit"}); frag_ok = True
+        except pbmod.ProbeError: frag_ok = False
+        assert not frag_ok, "Exploit gegen fragiles Gerät muss abgelehnt werden"
+        # aktiver Ports-Scan: fragile IP landet in exclude
+        job = pbmod.create_scan_job(db, probe, "ports", "10.0.0.0/24", "admin")
+        assert "10.0.0.2" in json.loads(job.params_json)["exclude"]
+        db.close()
+        # ----- Lizenz-Gating (Pro) -----
+        # Ohne Token: exploit/greenbone werden über die Route als Pro-Funktion abgelehnt
+        c.post("/kunden", data={"tid": str(eichen.id), "name": "LG Eichen", "scan_consent": "on",
+                                "exploit_posture": "auto", "csrf": tok})
+        r = c.post("/scanner/scan", data={"pid": str(pcred["probe_id"]), "kind": "exploit",
+                                          "target": "10.0.0.50", "csrf": tok})
+        assert "Pro-Funktion" in r.text, "Ohne Token muss Exploit als Pro-Funktion gesperrt sein"
+        # Direkt in der Logik: greenbone ohne Lizenz gesperrt, mit Lizenz erlaubt (Fähigkeit vorausgesetzt)
+        _db = SessionLocal(); _pb = _db.get(__import__("app.models", fromlist=["Probe"]).Probe, pcred["probe_id"])
+        _pb.caps_json = json.dumps(["discovery", "ports", "tls", "greenbone", "exploit"]); _db.commit()
+        try:
+            pbmod.create_scan_job(_db, _pb, "greenbone", "10.0.0.0/24", "admin", licensed=set()); _gb_free = True
+        except pbmod.ProbeError: _gb_free = False
+        assert not _gb_free, "Greenbone ohne Lizenz muss gesperrt sein"
+        gj = pbmod.create_scan_job(_db, _pb, "greenbone", "10.0.0.0/24", "admin", licensed={"greenbone"})
+        assert gj.kind == "greenbone", "Greenbone mit Lizenz muss durchlaufen"
+        _db.close()
+        # Verfälschter Token schaltet nichts frei
+        import app.license as _lic
+        _bad = _sign_token(["exploit"]); _bad = _bad[:-4] + ("AAAA" if _bad[-4:] != "AAAA" else "BBBB")
+        assert _lic.status(_bad)["active"] is False, "Verfälschter Token darf nicht aktiv sein"
+        # Abgelaufener Token ist inaktiv
+        assert _lic.status(_sign_token(["exploit"], days=-1))["active"] is False, "Abgelaufener Token inaktiv"
+
+        # Pro-Token hinterlegen (sonst greift zuerst die Lizenzsperre in den Routentests)
+        from app import settings_store as _ss
+        _db = SessionLocal(); _ss.set_many(_db, {"pro_token": _sign_token(["greenbone", "exploit", "ai-compliance"])}); _db.close()
+        # Stufe safe → Exploit komplett verboten (über die Route)
+        c.post("/kunden", data={"tid": str(eichen.id), "name": "LG Eichen", "scan_consent": "on",
+                                "exploit_posture": "safe", "csrf": tok})
+        r = c.post("/scanner/scan", data={"pid": str(pcred["probe_id"]), "kind": "exploit",
+                                          "target": "10.0.0.50", "csrf": tok})
+        assert "nicht erlaubt" in r.text
+        # Probe ohne exploit-Fähigkeit lehnt exploit ab (unabhängig von Stufe)
+        c.post("/kunden", data={"tid": str(eichen.id), "name": "LG Eichen", "scan_consent": "on",
+                                "exploit_posture": "auto", "csrf": tok})
+        db = SessionLocal(); probe = db.get(__import__("app.models", fromlist=["Probe"]).Probe, pcred["probe_id"])
+        probe.caps_json = json.dumps(["discovery", "ports", "tls"]); db.commit()
+        try:
+            pbmod.create_scan_job(db, probe, "exploit", "10.0.0.50", "admin", licensed={"exploit"}); cap_ok = True
+        except pbmod.ProbeError: cap_ok = False
+        assert not cap_ok, "Ohne exploit-Fähigkeit kein Exploit"
+        probe.caps_json = json.dumps(["discovery", "ports", "tls", "exploit"]); db.commit(); db.close()
+
+        # poll liefert Aufträge, Agent-Logik läuft, Ergebnisse landen in pmon
+        r = c.post("/probe/api/v1/poll", json={"version": "1.0.0", "networks": pnets,
+                                               "caps": ["discovery", "ports", "tls"]}, headers=phdr)
+        got = r.json()["jobs"]; assert any(j["kind"] == "ports" for j in got), got
+        # Agent verarbeitet einen ports-Job mit gemocktem nmap
+        import unittest.mock as _mock
+        xml = ('<nmaprun><host><status state="up"/><address addr="10.0.0.50" addrtype="ipv4"/>'
+               '<ports><port protocol="tcp" portid="23"><state state="open"/><service name="telnet"/></port>'
+               '</ports></host></nmaprun>')
+        portsjob = next(j for j in got if j["kind"] == "ports")
+        with _mock.patch.object(pmod, "_nmap", return_value=xml):
+            result = pmod.run_job(portsjob)
+        assert result["findings"][0]["severity"] == "hoch"
+        r = c.post("/probe/api/v1/poll", json={"results": [result]}, headers=phdr)
+        r = c.get("/scanner")
+        assert "Telnet" in r.text and "10.0.0.50" in r.text
+        # Fund erscheint auch auf der Geräteseite nicht (anderer Host) – aber Ports-Scan-Fund für pve? n/a
+        # Host-Sperre: /scanner nicht über relay-Host, /probe/api schon
+        assert c.get("/scanner", headers={"host": "relay.mbit.solutions"}).status_code == 404
+        assert c.post("/probe/api/v1/poll", json={}, headers={**phdr, "host": "relay.mbit.solutions"}).status_code == 200
+        # Leser darf nicht an den Scanner
+        # (wird weiter unten mit dem Leser-Konto geprüft)
+
         # Einstellungen
         r = c.post("/einstellungen", data={"smtp_host": "mail.example.org", "smtp_port": "587", "notify_enabled": "on",
                    "notify_min_priority": "hoch", "stale_days": "7", "nvd_api_key": "abc", "csrf": tok})
@@ -439,6 +575,7 @@ def main():
         assert "CVE-2024-1111" not in c.get("/schwachstellen").text
         assert c.get("/quellen").status_code == 403
         assert c.get("/relays").status_code == 403
+        assert c.get("/scanner").status_code == 403
         assert c.get("/schwachstellen/CVE-2024-1111").status_code == 404
         # CSRF-Schutz
         assert c.post("/logout", data={"csrf": "falsch"}).status_code == 400

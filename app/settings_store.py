@@ -19,6 +19,8 @@ DEFAULTS: dict = {
     "stale_days": 7,
     "action1_console_url": "https://app.eu.action1.com",
     "relay_url": "https://relay.mbit.solutions",
+    "pro_token": "",
+    "pro_activate_url": "",
 }
 SECRET_KEYS = {"smtp_password", "nvd_api_key", "webhook_secret"}
 

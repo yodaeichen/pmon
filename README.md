@@ -21,6 +21,11 @@ Ein Open-Source-Projekt von [MB-IT Solutions](https://www.mbit.solutions) · pow
   - ausschließlich signierte Aufträge, kann nur Magic Packets senden
   - läuft auf Raspberry Pi, LXC oder Docker
   - Details: [docs/RELAY.md](docs/RELAY.md)
+- **Interner Scanner (pmon-probe)** – eine Box je Standort scannt das Kundennetz von innen:
+  - Geräte, offene Ports/Dienste, TLS/Zertifikate, Web (nmap, nuclei, Python)
+  - nur mit Scan-Freigabe, fragile/kritische Geräte ausgenommen, Exploit-Stufe je Kunde
+  - Details: [docs/PROBE.md](docs/PROBE.md)
+- **pmon Pro (Sponsorware)** – die schweren Module **Greenbone-Tiefenscan**, **Ausnutzen** (Metasploit-Steuerung) und **KI-Compliance** sind quelloffen frei nutzbar für Sponsoren, freigeschaltet über einen signierten GitHub-Sponsors-Token. Die freien Prüfungen (Ports, TLS, Web) bleiben für alle offen. Details: [docs/PRO.md](docs/PRO.md)
 - **Sicherheit:**
   - Zugangsdaten werden verschlüsselt gespeichert (Fernet).
   - SSH-Host-Schlüssel werden geprüft (TOFU).

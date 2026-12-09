@@ -11,6 +11,20 @@
   <p>Benachrichtigungen, Datenquellen für die Anreicherung und Anzeige.</p></div></div>
 <form method="post" action="/einstellungen">{{ csrf_field() }}
   <div class="card">
+    <h3>{{ icon("key-round") }} Pro / Sponsor</h3>
+    {% if pro.active %}
+      <div class="flash ok" style="margin:0 0 12px">Pro aktiv{% if pro.dev %} (Entwicklermodus){% else %} – Sponsor <b>{{ pro.sub }}</b>, Stufe {{ pro.tier }}{% if pro.exp %}, gültig bis {{ fmt_dt(pro.exp|int|todt) }}{% endif %}{% endif %}.
+        Freigeschaltet: {{ pro.features|join(", ") or "–" }}</div>
+    {% else %}
+      <div class="callout" style="margin-bottom:12px">Pro nicht aktiv. Die schweren Module (Greenbone-Tiefenscan, Ausnutzen, KI-Compliance) sind gesperrt. Mit einem Sponsor-Token von <a href="https://github.com/sponsors/yodaeichen" target="_blank" rel="noopener">GitHub Sponsors</a> freischalten.</div>
+    {% endif %}
+    <div class="form-grid">
+      <div class="field"><label>Sponsor-Token</label><input type="text" name="pro_token" value="{{ s.pro_token }}" placeholder="Token aus der Aktivierung einfügen" class="mono"><div class="hint">Leeren und speichern = Pro deaktivieren.</div></div>
+      <div class="field"><label>Aktivierungs-Adresse (Prüfdienst)</label><input type="url" name="pro_activate_url" value="{{ s.pro_activate_url }}" placeholder="https://pro.mbit.solutions"></div>
+    </div>
+    {% if s.pro_activate_url %}<a class="btn btn-outline" href="{{ s.pro_activate_url }}" target="_blank" rel="noopener">{{ icon("external-link") }} Mit GitHub aktivieren</a>{% endif %}
+  </div>
+  <div class="card">
     <h3>{{ icon("shield-alert") }} Benachrichtigung</h3>
     <label class="check"><input type="checkbox" name="notify_enabled" {{ 'checked' if s.notify_enabled }}> Bei neuen Funden benachrichtigen</label>
     <div class="form-grid" style="margin-top:12px">
