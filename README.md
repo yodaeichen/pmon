@@ -5,8 +5,9 @@
 > Funktion, Vollständigkeit oder Richtigkeit der Ergebnisse. Ein fehlender Fund heißt nicht, dass ein System sicher ist.
 >
 > - Nur eigene Systeme scannen oder solche, für die eine ausdrückliche Erlaubnis vorliegt.
-> - **Bekannter Fehler:** Als „fragil“ markierte Geräte werden beim Port-Scan und bei der Gerätesuche derzeit trotzdem
->   angesprochen. Keine Scans in Netzen mit Alarmierungs-, Medizin- oder Steuerungstechnik.
+> - Netze mit Alarmierungs-, Medizin- oder Steuerungstechnik nicht scannen. Als „fragil“ markierte Geräte lässt der
+>   Scanner aus (ab pmon 1.5.1 mit pmon-probe 1.1.0), eine Garantie ist das nicht.
+> - Wer schon eine pmon-probe betreibt, führt dort `pmon-probe-update` aus. Ältere Probes sprechen fragile Geräte noch an.
 > - Für dieses Projekt wird zurzeit kein Sponsoring angeboten. Es gibt keine kostenpflichtigen Funktionen.
 
 **Schwachstellen-Dashboard für kleine IT-Umgebungen.** pmon sammelt installierte Software und bekannte Sicherheitslücken aus **Action1**, von **Synology- und QNAP-NAS** sowie von **Linux-Servern und Proxmox**. Es reichert die Funde mit **CISA KEV**, **FIRST EPSS** und der **NVD** an und zeigt pro Kunde verständlich, was zuerst zu tun ist und wie.
@@ -32,7 +33,7 @@ Ein privates Open-Source-Projekt von [yodaeichen](https://github.com/yodaeichen)
   - Details: [docs/RELAY.md](docs/RELAY.md)
 - **Interner Scanner (pmon-probe)** – eine Box je Standort scannt das Kundennetz von innen:
   - Geräte, offene Ports/Dienste, TLS/Zertifikate, Web (nmap, nuclei, Python)
-  - nur mit Scan-Freigabe, Ausschluss fragiler Geräte noch fehlerhaft (siehe oben), Exploit-Stufe je Kunde
+  - nur mit Scan-Freigabe, fragile Geräte werden ausgelassen, Exploit-Stufe je Kunde
   - Details: [docs/PROBE.md](docs/PROBE.md)
 - **Geplant, noch nicht verfügbar:** Greenbone-Tiefenscan, Ausnutzen (Metasploit-Steuerung) und KI-Compliance. Stand: [docs/PRO.md](docs/PRO.md)
 - **Sicherheit:**

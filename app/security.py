@@ -79,24 +79,36 @@ def check_csrf(session: dict, sent: str | None) -> bool:
 
 # ------------------------------------------------------------ Login-Sperre
 class LoginThrottle:
-    """Nach 5 Fehlversuchen je Benutzer+IP 10 Minuten Sperre (im Speicher)."""
+    """Nach 5 Fehlversuchen je Benutzer+IP 10 Minuten Sperre (im Speicher).
 
-    def __init__(self, limit: int = 5, window: int = 600) -> None:
+    user_limit begrenzt zusätzlich die Versuche je Benutzer über alle Adressen, falls jemand die Adresse wechselt
+    oder vortäuscht."""
+
+    def __init__(self, limit: int = 5, window: int = 600, user_limit: int = 30) -> None:
         self.limit = limit
+        self.user_limit = user_limit
         self.window = window
         self._fails: dict[str, list[float]] = defaultdict(list)
 
     def _key(self, user: str, ip: str) -> str:
-        return f"{user.lower()}|{ip}"
+        return f"{user.strip().lower()}|{ip}"
+
+    def _count(self, key: str) -> int:
+        now = time.time()
+        recent = [t for t in self._fails.get(key, []) if now - t < self.window]
+        if recent:
+            self._fails[key] = recent
+        else:
+            self._fails.pop(key, None)
+        return len(recent)
 
     def blocked(self, user: str, ip: str) -> bool:
-        now = time.time()
-        k = self._key(user, ip)
-        self._fails[k] = [t for t in self._fails[k] if now - t < self.window]
-        return len(self._fails[k]) >= self.limit
+        return (self._count(self._key(user, ip)) >= self.limit
+                or self._count(self._key(user, "*")) >= self.user_limit)
 
     def fail(self, user: str, ip: str) -> None:
-        self._fails[self._key(user, ip)].append(time.time())
+        for key in (self._key(user, ip), self._key(user, "*")):
+            self._fails[key].append(time.time())
 
     def reset(self, user: str, ip: str) -> None:
         self._fails.pop(self._key(user, ip), None)

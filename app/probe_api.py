@@ -9,7 +9,7 @@ from .db import SessionLocal
 from .security import LoginThrottle
 
 router = APIRouter(prefix="/probe/api/v1")
-_enroll_throttle = LoginThrottle(limit=10, window=600)
+_enroll_throttle = LoginThrottle(limit=10, window=600, user_limit=100)
 POLL_INTERVAL = 10
 
 

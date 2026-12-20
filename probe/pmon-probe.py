@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_STATE = os.environ.get("STATE_DIR", "/var/lib/pmon-probe")
 RISKY = {23: "Telnet (unverschlüsselt)", 21: "FTP (unverschlüsselt)", 3389: "RDP aus dem Netz erreichbar",
          445: "SMB erreichbar", 139: "NetBIOS erreichbar", 512: "rexec", 513: "rlogin", 5900: "VNC",
@@ -56,12 +56,52 @@ def detect_caps() -> list[str]:
 
 
 # ---------------------------------------------------------------- Scanner
+def _resolve(name: str) -> set[str]:
+    return set(socket.gethostbyname_ex(name)[2])
+
+
+def resolve_exclude(entries) -> set[str]:
+    """Ausgeschlossene Geräte als IPv4-Adressen. Im Zweifel wird nicht gescannt: Lässt sich ein Eintrag nicht
+    auflösen, bricht der Auftrag ab, statt ein geschütztes Gerät versehentlich anzusprechen."""
+    import ipaddress
+
+    out: set[str] = set()
+    for entry in entries or []:
+        name = str(entry).strip()
+        try:
+            out.add(str(ipaddress.IPv4Address(name)))
+            continue
+        except ValueError:
+            pass
+        try:
+            ips = _resolve(name)
+        except (OSError, UnicodeError):
+            ips = set()
+        if not ips:
+            raise RuntimeError(f"Nicht gescannt: Das als fragil markierte Gerät „{name}“ lässt sich nicht auflösen. "
+                               "Bitte beim Gerät eine IP-Adresse eintragen.")
+        out |= ips
+    return out
+
+
 def _excluded(host: str, exclude: set[str]) -> bool:
-    return host in exclude
+    if host in exclude:
+        return True
+    if not exclude or not _is_name(host):
+        return False
+    try:
+        return bool(_resolve(host) & exclude)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _nmap_exclude(exclude: set[str]) -> list[str]:
+    """nmap muss die Adressen selbst auslassen. Nur die Ergebnisse zu filtern, würde die Geräte trotzdem ansprechen."""
+    return ["--exclude", ",".join(sorted(exclude))] if exclude else []
 
 
 def run_discovery(target: str, exclude: set[str]) -> list[dict]:
-    out = _nmap(["-sn", "-n", "-T3", "--", *target.split()])
+    out = _nmap(["-sn", "-n", "-T3", *_nmap_exclude(exclude), "--", *target.split()])
     return [{"host": h, "category": "new-host", "severity": "info", "title": "Gerät im Netz gefunden",
              "detail": f"Erreichbar bei einem Discovery-Scan ({name})" if name else "Erreichbar bei einem Discovery-Scan"}
             for h, name, _ in _parse_nmap_hosts(out) if not _excluded(h, exclude)]
@@ -69,7 +109,7 @@ def run_discovery(target: str, exclude: set[str]) -> list[dict]:
 
 def run_ports(target: str, exclude: set[str], params: dict) -> list[dict]:
     spec = params.get("ports", "--top-ports 1000")
-    args = ["-sV", "-n", "-T3", "--open", *spec.split(), "--", *target.split()]
+    args = ["-sV", "-n", "-T3", "--open", *spec.split(), *_nmap_exclude(exclude), "--", *target.split()]
     findings = []
     for host, _name, ports in _parse_nmap_hosts(_nmap(args)):
         if _excluded(host, exclude):
@@ -242,8 +282,8 @@ SCANNERS = {"discovery": run_discovery, "ports": run_ports, "tls": run_tls, "web
 
 def run_job(job: dict) -> dict:
     kind = job.get("kind")
-    exclude = set(job.get("params", {}).get("exclude", []))
     try:
+        exclude = resolve_exclude(job.get("params", {}).get("exclude", []))
         if kind in ("discovery",):
             findings = run_discovery(job["target"], exclude)
         elif kind in SCANNERS:

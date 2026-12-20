@@ -18,13 +18,13 @@ Die Probe meldet selbst, welche Scanner sie kann; pmon bietet nur diese an.
 
 ## Sicherheitsnetz (fest, an einer Stelle erzwungen)
 - **Scan-Freigabe Pflicht:** Jeder aktive Scan braucht die hinterlegte Freigabe des Kunden (unter *Kunden* → „Scan-Freigabe erteilt“, mit Datum und Benutzer). Ohne sie lehnt pmon jeden Scan ab. Wird sie entzogen, stoppen auch schon geplante Scans. Pentests ohne Erlaubnis sind strafbar (Stichwort §202c StGB) – kein Rechtsrat, aber die Freigabe ist Pflicht.
-- **Fragile/kritische Geräte außen vor:** Geräte, die am Gerät als „fragil“ markiert sind (OT, Drucker, TK, **Feuerwehr-Alarmierung** …), werden aus aktiven Scans ausgeschlossen; ein Exploit direkt gegen sie wird hart abgelehnt.
+- **Fragile/kritische Geräte außen vor:** Geräte, die am Gerät als „fragil“ markiert sind (OT, Drucker, TK, **Feuerwehr-Alarmierung** …), werden aus allen Scans ausgeschlossen, auch aus der Gerätesuche (ab pmon-probe 1.1.0, ältere Probes bekommen solche Aufträge nicht mehr); ein Exploit direkt gegen sie wird hart abgelehnt.
 - **Exploit-Stufe je Kunde:**
   - **safe** – nie ausnutzen (Standard)
   - **manual** – ausnutzen nur auf Knopfdruck, nie zeitgesteuert
   - **auto** – ausnutzen auch nach Zeitplan
   Stufe setzen unter *Kunden*. pmon schreibt keine Exploits; das Ausnutzen erledigt auf der Probe das vorhandene Framework (Metasploit).
-- **Zeitfenster** je Kunde (z. B. nur nachts), **getrennt vom Relay** (die Probe kann nicht wecken), eigener Dienstbenutzer mit nur `CAP_NET_RAW`, jede Ausnutzung wird protokolliert (Audit).
+- **Zeitfenster** je Kunde (z. B. nur nachts, in Ortszeit), **getrennt vom Relay** (die Probe kann nicht wecken), eigener Dienstbenutzer mit nur `CAP_NET_RAW`, jede Ausnutzung wird protokolliert (Audit).
 
 ## Installation
 In pmon unter **Scanner → Neue Probe** Name und Kunde wählen. pmon zeigt einen Einmalcode (24 h, einmal nutzbar) und die Befehle. Die Probe nutzt dieselbe öffentliche Adresse wie das Relay (`relay.mbit.solutions`); dort ist nur die Scanner-/Relay-Schnittstelle erreichbar.

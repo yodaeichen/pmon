@@ -447,7 +447,7 @@ def main():
         pcode = re.search(r"<b>([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})</b>", r.text).group(1)
         assert "probe/proxmox-install.sh" in r.text and "keine Scan-Freigabe" in r.text  # Warnung, da noch keine Freigabe
         pnets = [{"iface": "eth0", "cidr": "10.0.0.0/24", "address": "10.0.0.9"}]
-        r = c.post("/probe/api/v1/enroll", json={"code": pcode, "hostname": "probe-eichen", "version": "1.0.0",
+        r = c.post("/probe/api/v1/enroll", json={"code": pcode, "hostname": "probe-eichen", "version": "1.1.0",
                                                  "networks": pnets, "caps": ["discovery", "ports", "tls", "exploit"]})
         assert r.status_code == 200, r.text
         pcred = r.json(); phdr = {"Authorization": "Bearer " + pcred["token"], "X-Probe-Id": str(pcred["probe_id"])}
@@ -490,6 +490,46 @@ def main():
         # aktiver Ports-Scan: fragile IP landet in exclude
         job = pbmod.create_scan_job(db, probe, "ports", "10.0.0.0/24", "admin")
         assert "10.0.0.2" in json.loads(job.params_json)["exclude"]
+        job = pbmod.create_scan_job(db, probe, "discovery", "10.0.0.0/24", "admin")
+        assert "10.0.0.2" in json.loads(job.params_json)["exclude"], "auch die Gerätesuche lässt fragile Geräte aus"
+        # Alte Probe: kein Auftrag, weil sie fragile Geräte trotzdem ansprechen würde
+        probe.version = "1.0.0"; db.commit()
+        for kind in ("ports", "discovery"):
+            try:
+                pbmod.create_scan_job(db, probe, kind, "10.0.0.0/24", "admin"); old_ok = True
+            except pbmod.ProbeError as exc: old_ok = "pmon-probe-update" not in str(exc)
+            assert not old_ok, "alte Probe darf mit fragilen Geräten nicht scannen"
+        assert pbmod.due_jobs(db, probe) == [], "alte Probe bekommt auch wartende Aufträge nicht"
+        probe.version = "1.1.0"; db.commit()
+        pbmod.create_scan_job(db, probe, "ports", "10.0.0.0/24", "admin")
+        # nmap selbst muss die Adressen auslassen
+        _calls, _run = [], pmod.subprocess.run
+        pmod.subprocess.run = lambda cmd, **k: (_calls.append(cmd), __import__("types").SimpleNamespace(stdout=""))[1]
+        _res = pmod._resolve
+        pmod._resolve = lambda n: {"10.0.0.7"} if n == "fme.lan" else (_ for _ in ()).throw(OSError())
+        try:
+            for kind in ("ports", "discovery"):
+                _calls.clear()
+                out = pmod.run_job({"id": 1, "kind": kind, "target": "10.0.0.0/24", "params": {"exclude": ["10.0.0.2", "fme.lan"]}})
+                assert not out.get("error") and _calls[0][_calls[0].index("--exclude") + 1] == "10.0.0.2,10.0.0.7", _calls
+                assert _calls[0].index("--exclude") < _calls[0].index("--")
+            _calls.clear()
+            out = pmod.run_job({"id": 1, "kind": "ports", "target": "10.0.0.0/24", "params": {"exclude": ["weg.lan"]}})
+            assert out["error"] and "Nicht gescannt" in out["message"] and not _calls, "im Zweifel nicht scannen"
+            assert pmod._excluded("fme.lan", {"10.0.0.7"}) and not pmod._excluded("10.0.0.8", {"10.0.0.7"})
+        finally:
+            pmod.subprocess.run, pmod._resolve = _run, _res
+        # Zeitfenster und geplante Scans in Ortszeit
+        t.scan_window = "02:00-05:00"
+        assert pbmod.in_window(t, _dt.datetime(2026, 1, 10, 1, 30)) and not pbmod.in_window(t, _dt.datetime(2026, 1, 10, 4, 30))
+        assert pbmod.in_window(t, _dt.datetime(2026, 7, 10, 0, 30))
+        t.scan_window = ""
+        assert pbmod.local_to_utc(_dt.datetime(2026, 7, 10, 2, 0)) == _dt.datetime(2026, 7, 10, 0, 0)
+        # Anmeldesperre hält auch bei wechselnder Absenderadresse
+        from app.security import LoginThrottle
+        th = LoginThrottle()
+        for i in range(30): th.fail("Admin", f"1.2.3.{i}")
+        assert th.blocked("admin", "9.9.9.9") and not th.blocked("anderer", "9.9.9.9")
         db.close()
         # ----- Lizenz-Gating (Pro) -----
         # Ohne Token: exploit/greenbone werden über die Route als Pro-Funktion abgelehnt
@@ -536,7 +576,7 @@ def main():
         probe.caps_json = json.dumps(["discovery", "ports", "tls", "exploit"]); db.commit(); db.close()
 
         # poll liefert Aufträge, Agent-Logik läuft, Ergebnisse landen in pmon
-        r = c.post("/probe/api/v1/poll", json={"version": "1.0.0", "networks": pnets,
+        r = c.post("/probe/api/v1/poll", json={"version": "1.1.0", "networks": pnets,
                                                "caps": ["discovery", "ports", "tls"]}, headers=phdr)
         got = r.json()["jobs"]; assert any(j["kind"] == "ports" for j in got), got
         # Agent verarbeitet einen ports-Job mit gemocktem nmap
