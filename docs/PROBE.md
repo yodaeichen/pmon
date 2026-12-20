@@ -2,7 +2,7 @@
 
 pmon-probe ist der interne Schwachstellen-Scanner, vergleichbar mit einer „Security-Box“: ein Gerät pro Standort, gesteuert aus pmon, Ergebnisse direkt bei den Geräten und Schwachstellen des Kunden. Wie beim Relay verbindet sich die Probe **nur nach außen** – beim Kunden ist keine Portfreigabe nötig.
 
-> **Stand (Increment 1):** fertig und getestet sind die schonenden Scanner (Geräte finden, Ports & Dienste, TLS/Zertifikate, Web), die Freigabe-Pflicht, der Ausschluss fragiler Geräte und die Exploit-Stufen als Einstellung. **Greenbone (Tiefenscan), das Ausnutzen über Metasploit und die KI-Compliance-Bewertung sind vorbereitet, aber noch nicht aktiv** – sie kommen als nächstes Modul auf diesen Unterbau. Der Proxmox-Installer legt den Container schon groß genug für Greenbone an.
+> **Stand (Increment 1):** fertig und getestet sind die schonenden Scanner (Geräte finden, Ports & Dienste, TLS/Zertifikate, Web), die Freigabe-Pflicht, die Exploit-Stufen als Einstellung. **Greenbone (Tiefenscan), das Ausnutzen über Metasploit und die KI-Compliance-Bewertung sind vorbereitet, aber noch nicht aktiv** – sie kommen als nächstes Modul auf diesen Unterbau. Der Proxmox-Installer legt den Container schon groß genug für Greenbone an.
 
 ## Was die Probe prüft
 | Scan | Werkzeug | Findet |

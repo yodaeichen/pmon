@@ -12,7 +12,7 @@
 {% if user %}
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="/"><img src="/static/img/logo.svg" alt=""><span><b>pmon</b><small>MB-IT Solutions</small></span></a>
+    <a class="brand" href="/"><img src="/static/img/logo.svg" alt=""><span><b>pmon</b><small>Testversion</small></span></a>
     <nav class="nav">
       {% macro nav(href, label) %}<a href="{{ href }}" class="{{ 'active' if (path == href or (href != '/' and path.startswith(href))) }}">{{ label }}</a>{% endmacro %}
       {{ nav("/", "Übersicht") }}{{ nav("/schwachstellen", "Schwachstellen") }}{{ nav("/geraete", "Geräte") }}
@@ -34,10 +34,9 @@
 {% endblock %}
 <footer class="site-footer">
   <div class="wrap">
-    <span>pmon v{{ version }} · ein Projekt von <a href="https://www.mbit.solutions" rel="noopener" target="_blank">MB-IT Solutions</a></span>
+    <span>pmon v{{ version }} · <b>Testversion – Nutzung auf eigene Gefahr</b></span>
     <span class="muted">powered by <a href="https://github.com/yodaeichen" rel="noopener" target="_blank">yodaeichen</a> ·
-      <a href="https://github.com/{{ repo }}" rel="noopener" target="_blank">GitHub</a> ·
-      <a href="https://github.com/sponsors/yodaeichen" rel="noopener" target="_blank">Unterstützen ♥</a></span>
+      <a href="https://github.com/{{ repo }}" rel="noopener" target="_blank">GitHub</a></span>
   </div>
 </footer>
 <script src="/static/app.js?v={{ version }}"></script>

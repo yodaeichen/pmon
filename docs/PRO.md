@@ -1,4 +1,7 @@
-# pmon Pro (Sponsorware)
+# pmon Pro (Entwurf)
+
+> **Nicht verfügbar.** Die Pro-Module sind nicht fertig und werden zurzeit weder verkauft noch über Sponsoring
+> freigeschaltet. Bitte dafür nichts bezahlen. Der folgende Text beschreibt nur das geplante Verfahren.
 
 pmon ist quelloffen. Die **leichten, ungefährlichen Prüfungen** sind frei und für alle da:
 
