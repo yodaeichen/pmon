@@ -12,9 +12,11 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import re
 import secrets
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -23,6 +25,8 @@ from .models import Device, ExploitRun, Probe, ProbeCode, ScanFinding, ScanJob, 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_VALID = timedelta(hours=24)
 ONLINE_WINDOW = timedelta(minutes=3)
+MIN_EXCLUDE_VERSION = (1, 1, 0)     # ältere Probes sprechen ausgeschlossene Geräte trotzdem an
+TZ = ZoneInfo(os.environ.get("DISPLAY_TZ", "Europe/Berlin"))
 ACTIVE_KINDS = ("ports", "tls", "web", "greenbone", "exploit")   # berühren Ziele aktiv
 ALL_KINDS = ("discovery",) + ACTIVE_KINDS
 POSTURES = {"safe": "Nur sichere Prüfung (nie ausnutzen)",
@@ -129,11 +133,17 @@ def _parse_window(win: str):
     return time(a, b), time(c, d)
 
 
+def local_to_utc(value: datetime) -> datetime:
+    """Eingabe in Ortszeit → UTC ohne Zeitzone, wie in der Datenbank."""
+    return (value if value.tzinfo else value.replace(tzinfo=TZ)).astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def in_window(tenant: Tenant, now: datetime | None = None) -> bool:
+    """Das Zeitfenster gilt in Ortszeit, now ist UTC."""
     w = _parse_window(tenant.scan_window or "")
     if not w:
         return True
-    now = (now or utcnow()).time()
+    now = (now or utcnow()).replace(tzinfo=timezone.utc).astimezone(TZ).time()
     start, end = w
     return start <= now <= end if start <= end else (now >= start or now <= end)
 
@@ -145,6 +155,15 @@ def fragile_hosts(db: Session, tenant_id: int) -> set[str]:
         if ip:
             ips.add(ip)
     return ips
+
+
+def can_exclude(probe: Probe) -> bool:
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", probe.version or "")
+    return bool(m) and tuple(int(x) for x in m.groups()) >= MIN_EXCLUDE_VERSION
+
+
+OLD_PROBE = ("Diese Probe ist zu alt, um fragile Geräte sicher auszulassen. Bitte auf der Probe "
+             "„pmon-probe-update“ ausführen.")
 
 
 # ------------------------------------------------------------ Aufträge
@@ -180,9 +199,10 @@ def create_scan_job(db: Session, probe: Probe, kind: str, target: str, user: str
         if target.strip() in fr:
             raise ProbeError("Ziel ist als fragiles/kritisches Gerät markiert – Ausnutzen abgelehnt.")
 
-    # Fragile Geräte aus aktiven Scans ausnehmen (Probe überspringt diese Adressen)
-    if kind in ACTIVE_KINDS:
-        params["exclude"] = sorted(set(params.get("exclude", [])) | fragile_hosts(db, tenant.id))
+    # Fragile Geräte aus allen Scans ausnehmen, auch aus der Gerätesuche (Probe überspringt diese Adressen)
+    params["exclude"] = sorted(set(params.get("exclude", [])) | fragile_hosts(db, tenant.id))
+    if params["exclude"] and not can_exclude(probe):
+        raise ProbeError(OLD_PROBE)
 
     job = ScanJob(probe_id=probe.id, tenant_id=tenant.id, kind=kind, target=target.strip()[:2000],
                   params_json=json.dumps(params), posture=posture, created_by=user,
@@ -207,9 +227,19 @@ def due_jobs(db: Session, probe: Probe) -> list[dict]:
             continue
         if j.kind in ACTIVE_KINDS and not in_window(tenant, now):
             continue  # außerhalb des erlaubten Zeitfensters: später
+        # Geräte können nach dem Anlegen des Auftrags als fragil markiert worden sein
+        params = json.loads(j.params_json or "{}")
+        fragile = fragile_hosts(db, probe.tenant_id)
+        params["exclude"] = sorted(set(params.get("exclude", [])) | fragile)
+        if params["exclude"] and not can_exclude(probe):
+            j.status, j.message, j.done_at = "abgebrochen", OLD_PROBE, now
+            continue
+        if j.kind == "exploit" and j.target.strip() in fragile:
+            j.status, j.message, j.done_at = "abgebrochen", "Ziel ist als fragil markiert.", now
+            continue
+        j.params_json = json.dumps(params)
         j.status, j.delivered_at = "laeuft", now
-        out.append({"id": j.id, "kind": j.kind, "target": j.target,
-                    "params": json.loads(j.params_json or "{}"), "posture": j.posture})
+        out.append({"id": j.id, "kind": j.kind, "target": j.target, "params": params, "posture": j.posture})
     db.commit()
     return out
 

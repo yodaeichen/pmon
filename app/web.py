@@ -846,8 +846,7 @@ async def scan_start(request: Request, pid: int = Form(...), kind: str = Form(..
         try:
             from datetime import datetime as _dt
 
-            local = _dt.fromisoformat(schedule.strip())
-            sched = local.astimezone(__import__("datetime").timezone.utc).replace(tzinfo=None)                 if local.tzinfo else local
+            sched = pb.local_to_utc(_dt.fromisoformat(schedule.strip()))
         except ValueError:
             flash(request, "Zeitpunkt nicht lesbar.", "err")
             return back("/scanner")

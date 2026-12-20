@@ -80,7 +80,7 @@ Optional mit `ACCESS_LIST="Nur intern"`: Dann wird eine vorhandene NPM-Zugriffsl
 
 1. `https://pmon.mbit.solutions` öffnen, als `admin` anmelden. Unter **Mein Konto** das Passwort ändern.
 2. Zugangsdatei im Container löschen: `pct exec <CTID> -- rm /root/pmon-zugang.txt`.
-3. In `/etc/pmon.env` `TRUSTED_PROXIES=*` durch die IP des NPM ersetzen. Danach den Dienst neu starten: `pct exec <CTID> -- systemctl restart pmon`.
+3. In `/etc/pmon.env` bei `TRUSTED_PROXIES` nur die IP des NPM eintragen (vorgegeben sind alle internen Netze). Danach den Dienst neu starten: `pct exec <CTID> -- systemctl restart pmon`.
 4. Firewall (OPNsense):
    - **Zum Container** nur Port 8000 vom NPM zulassen.
    - **Vom Container** zulassen:

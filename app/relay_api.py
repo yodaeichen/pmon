@@ -10,7 +10,7 @@ from .db import SessionLocal
 from .security import LoginThrottle
 
 router = APIRouter(prefix="/relay/api/v1")
-_enroll_throttle = LoginThrottle(limit=10, window=600)
+_enroll_throttle = LoginThrottle(limit=10, window=600, user_limit=100)
 LONG_POLL = 25      # Sekunden, die eine Abfrage auf neue Aufträge wartet
 POLL_INTERVAL = 2
 

@@ -60,6 +60,11 @@ say "Code holen ($REPO_URL, Zweig $BRANCH)"
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" fetch -q origin "$BRANCH"
   git -C "$APP_DIR" reset -q --hard "origin/$BRANCH"
+  # Ab hier mit der frisch geholten Fassung dieses Skripts weitermachen, sonst liefe beim Update noch die alte
+  if [ -z "${PMON_SETUP_FRISCH:-}" ]; then
+    export PMON_SETUP_FRISCH=1 APP_DIR ENV_FILE DATA_DIR REPO REPO_URL BRANCH DOMAIN PORT SET_SYSTEM_LOCALE CT_LOCALE TIMEZONE
+    exec bash "$APP_DIR/scripts/setup.sh" "$@"
+  fi
 else
   rm -rf "$APP_DIR"
   git clone -q --depth 1 --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
@@ -83,14 +88,20 @@ FERNET_KEY=${FERNET_KEY}
 DATA_DIR=${DATA_DIR}
 BASE_URL=https://${DOMAIN}
 PORT=${PORT}
-# Wem X-Forwarded-* geglaubt wird – am besten die IP des Nginx Proxy Managers eintragen
-TRUSTED_PROXIES=*
+# Wem X-Forwarded-* geglaubt wird – am besten nur die IP des Nginx Proxy Managers eintragen
+TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 REPO=${REPO}
 BRANCH=${BRANCH}
 DISPLAY_TZ=${TIMEZONE}
 EOF
   chown root:"$SVC_USER" "$ENV_FILE"
   chmod 640 "$ENV_FILE"
+fi
+
+# Bis 1.5.0 stand hier „*“. Damit ließ sich die Absenderadresse fälschen und die Anmeldesperre umgehen.
+if grep -qx 'TRUSTED_PROXIES=\*' "$ENV_FILE"; then
+  say "TRUSTED_PROXIES auf interne Netze begrenzen"
+  sed -i 's#^TRUSTED_PROXIES=\*$#TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16#' "$ENV_FILE"
 fi
 
 say "Datenbank vorbereiten"
