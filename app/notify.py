@@ -34,7 +34,7 @@ def send(db, findings) -> str:
     base_url = settings.base_url
     subject = f"pmon: {len(findings)} neue Schwachstelle(n) mit hoher Priorität"
     body = "\n".join(["Neue Funde seit dem letzten Scan:", ""] + _lines(findings, base_url)
-                     + ["", "— pmon · MB-IT Solutions"])
+                     + ["", "— pmon (Testversion)"])
     results = []
     if cfg.get("smtp_host") and cfg.get("smtp_to"):
         try:

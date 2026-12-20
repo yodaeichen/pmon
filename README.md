@@ -1,8 +1,17 @@
 # pmon – Patch- & Schwachstellenmonitor
 
+> [!WARNING]
+> **Entwicklungs- und Testversion, nicht für den produktiven Einsatz.** Nutzung auf eigene Gefahr, ohne Gewähr für
+> Funktion, Vollständigkeit oder Richtigkeit der Ergebnisse. Ein fehlender Fund heißt nicht, dass ein System sicher ist.
+>
+> - Nur eigene Systeme scannen oder solche, für die eine ausdrückliche Erlaubnis vorliegt.
+> - **Bekannter Fehler:** Als „fragil“ markierte Geräte werden beim Port-Scan und bei der Gerätesuche derzeit trotzdem
+>   angesprochen. Keine Scans in Netzen mit Alarmierungs-, Medizin- oder Steuerungstechnik.
+> - Für dieses Projekt wird zurzeit kein Sponsoring angeboten. Es gibt keine kostenpflichtigen Funktionen.
+
 **Schwachstellen-Dashboard für kleine IT-Umgebungen.** pmon sammelt installierte Software und bekannte Sicherheitslücken aus **Action1**, von **Synology- und QNAP-NAS** sowie von **Linux-Servern und Proxmox**. Es reichert die Funde mit **CISA KEV**, **FIRST EPSS** und der **NVD** an und zeigt pro Kunde verständlich, was zuerst zu tun ist und wie.
 
-Ein Open-Source-Projekt von [MB-IT Solutions](https://www.mbit.solutions) · powered by [yodaeichen](https://github.com/yodaeichen)
+Ein privates Open-Source-Projekt von [yodaeichen](https://github.com/yodaeichen)
 
 ![Übersicht](docs/screenshot-uebersicht.png)
 
@@ -23,9 +32,9 @@ Ein Open-Source-Projekt von [MB-IT Solutions](https://www.mbit.solutions) · pow
   - Details: [docs/RELAY.md](docs/RELAY.md)
 - **Interner Scanner (pmon-probe)** – eine Box je Standort scannt das Kundennetz von innen:
   - Geräte, offene Ports/Dienste, TLS/Zertifikate, Web (nmap, nuclei, Python)
-  - nur mit Scan-Freigabe, fragile/kritische Geräte ausgenommen, Exploit-Stufe je Kunde
+  - nur mit Scan-Freigabe, Ausschluss fragiler Geräte noch fehlerhaft (siehe oben), Exploit-Stufe je Kunde
   - Details: [docs/PROBE.md](docs/PROBE.md)
-- **pmon Pro (Sponsorware)** – die schweren Module **Greenbone-Tiefenscan**, **Ausnutzen** (Metasploit-Steuerung) und **KI-Compliance** sind quelloffen frei nutzbar für Sponsoren, freigeschaltet über einen signierten GitHub-Sponsors-Token. Die freien Prüfungen (Ports, TLS, Web) bleiben für alle offen. Details: [docs/PRO.md](docs/PRO.md)
+- **Geplant, noch nicht verfügbar:** Greenbone-Tiefenscan, Ausnutzen (Metasploit-Steuerung) und KI-Compliance. Stand: [docs/PRO.md](docs/PRO.md)
 - **Sicherheit:**
   - Zugangsdaten werden verschlüsselt gespeichert (Fernet).
   - SSH-Host-Schlüssel werden geprüft (TOFU).
@@ -127,5 +136,3 @@ Aufbau:
 - Action1 ist eine Marke der Action1 Corporation. pmon ist kein offizielles Action1-Produkt und nutzt nur deren öffentliche API.
 - Schriften Archivo und IBM Plex Sans: SIL Open Font License. Icons: Lucide (ISC).
 - pmon selbst: [MIT-Lizenz](LICENSE).
-
-Gefällt dir das Projekt? [Unterstütze es auf GitHub Sponsors](https://github.com/sponsors/yodaeichen) ♥
